@@ -261,6 +261,25 @@ describe('JiraApiClient', () => {
       expect(url).not.toContain('startAt');
     });
 
+    it('asks for only the fields it is given, plus the extra ones, when a caller needs no more', async () => {
+      const mockFetch = makeFetch({ issues: [], isLast: true });
+      vi.stubGlobal('fetch', mockFetch);
+      const client = new JiraApiClient(BASE_CONFIG);
+      await client.searchJql('project = PROJ', 50, undefined, ['customfield_1'], undefined, ['summary', 'status', 'updated']);
+      const [url] = mockFetch.mock.calls[0] as [string, RequestInit];
+      const asked = new URL(url).searchParams.getAll('fields');
+      expect(asked.sort()).toEqual(['customfield_1', 'status', 'summary', 'updated']);
+    });
+
+    it('asks for the usual set of fields when no field list is given', async () => {
+      const mockFetch = makeFetch({ issues: [], isLast: true });
+      vi.stubGlobal('fetch', mockFetch);
+      const client = new JiraApiClient(BASE_CONFIG);
+      await client.searchJql('project = PROJ');
+      const [url] = mockFetch.mock.calls[0] as [string, RequestInit];
+      expect(new URL(url).searchParams.getAll('fields')).toEqual(expect.arrayContaining(['summary', 'labels', 'fixVersions', 'reporter']));
+    });
+
     it('omits startAt from the query string when not provided', async () => {
       const mockFetch = makeFetch({ issues: [], isLast: true });
       vi.stubGlobal('fetch', mockFetch);

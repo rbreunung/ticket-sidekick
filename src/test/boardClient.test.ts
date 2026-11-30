@@ -68,6 +68,19 @@ const disabled = (id: string) => Boolean(byId(id)?.disabled);
 
 const dialogs = () => page.document.body.elements().filter(el => el.tagName === 'dialog');
 
+describe('a board page that is still reading', () => {
+  it('says how far a reading has come when the board reports it, and only then', async () => {
+    state = { ...base(), status: 'building', view: undefined, readNote: 'Read page 2 of 3 (200 of 250 tickets).' };
+    await loadPage(async () => { throw { status: 404, message: 'Unknown request.' }; });
+    expect(page.root.textContent).toContain('Reading… Read page 2 of 3 (200 of 250 tickets).');
+    await push({ readNote: undefined });
+    expect(page.root.textContent).toContain('Reading…');
+    expect(page.root.textContent).not.toContain('Read page 2');
+    await push({ status: 'checking', readNote: 'Read page 1 of 2 (100 of 148 tickets).' });
+    expect(page.root.textContent).toContain('Checking for changes… Read page 1 of 2 (100 of 148 tickets).');
+  });
+});
+
 describe('a board page that writes', () => {
   const plan = { planId: 'p1', title: 'Move 2 tickets to Done', lines: [{ target: 'PROJ-1', change: 'Status: Open → Done' }], risky: false };
 
