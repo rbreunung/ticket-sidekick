@@ -15,6 +15,9 @@ execution: code
 - **Objective:** On every ticket list board, the tickets a developer sees ticked on the page in view are exactly the tickets that are selected, counted and written. No ticket is ever selected without being visible.
 - **Product authority:** This Product Contract. The requirements and decisions below were settled with the developer who owns the boards.
 - **Not in scope, handed over in the Appendix:** (A) writes refused as "changed in Jira" with the check on: the cause is confirmed and fix requirements B1–B4 are written, ready for their own implementation plan; (B) slow loading of the cleanup board: measured, no fix decided.
+- **Means:** The selection becomes a list of ticket keys on the page in view, cleared by every page change, every Apply and every restore (KTD1, KTD2, KTD3).
+- **Execution profile:** One pull request, type `fix`. Code, tests and docs ship together. `ce-work` implements the units, then commits, pushes and finishes the work.
+- **Stop conditions:** Stop and ask if a requirement cannot be met without writing across pages, or if the restore hook (KTD3) would change how any other board restores.
 - **Open blockers:** None for this work.
 
 ---
@@ -93,21 +96,15 @@ The plain filter or JQL list goes further: its "Select all" also covers every pa
 
 ### Dependencies / Assumptions
 
-- The board's session state carries the page in view, the selection and the results, and an update that changes the stored format can rebuild a board from its stored recipe (`revalidate`). The planner decides whether R2's restore rule needs a stored-format bump.
-
-### Outstanding Questions
-
-**Deferred to Planning**
-
-- Whether the selection is stored as "these keys on this page" or keeps its current all-but/only shape restricted to the page; R1, R3 and R10 govern the outcome, not the shape.
-- The exact wording of the count and heading. Any wording passes R7 and R8 as long as it never shows a selected number above the page's ticks.
+- The board's session state carries the page in view, the selection and the results, and an update that changes the stored format can rebuild a board from its stored recipe (`revalidate`).
 
 ### Sources / Research
 
 - `src/boards/ticketList/kind.ts`: `selectedRows` (a cleanup, or a list opened with a proposed status move, writes the page, because `isCleanup` follows the rule source or the cleanup column set; every other list, a proposed field change included, writes every selected row), `view` (`selectedCount` counts every page), `applyButton`, `initialWorking` (cleanup and proposed move start with `{ mode: 'all' }`), `reopen` (a new proposed move selects all), `reduce` cases `page`, `select`, `select-all`, `select-none`, sort, `reconcile` (refresh keeps keys still in the list), and `apply` (a cleanup keeps its selection after Apply so the next tickets arrive selected).
 - `board-pages/ticket-list/page.js`: the action-line count, the heading "N ticket(s), M selected", Select all/none, and the page-at-a-time note shown only when `pageOnly && !cleanup`.
 - `docs/known-limitations.md` KL27; `docs/manual/boards.md` (ticket list and Cleanup sections, "every row selected" for proposed moves, "still selected" after Apply); `docs/jira-flows.md` (cleanup Apply paragraph); `docs/manual/jira-templates-and-cleanup-rules.md`; `CONCEPTS.md` "Cleanup board".
-- Tests to extend: `src/test/ticketListBoard.test.ts`, `src/test/ticketListCleanup.test.ts`.
+- Tests to extend: `src/test/ticketListBoard.test.ts`, `src/test/ticketListCleanup.test.ts`, `src/test/boardColumnPages.test.ts` (the page's count text and note), `src/test/sessionManager.test.ts` (restore).
+- `src/sessions/boardKind.ts` and `src/sessions/sessionManager.ts`: `interrupted` is applied by `withoutRun` when a stored session is loaded (`find`, `peek`); a stored session of another `formatVersion` is rebuilt through `revalidate`.
 - Prior plans: `docs/plans/2026-11-14-1257-feat-ticket-list-parity-and-step1-removal-plan.md` (KTD6, the page in view as working state), `docs/plans/2026-11-27-1422-feat-cleanup-board-apply-flow-plan.md`.
 
 ---
@@ -120,6 +117,165 @@ This plan covers page-scoped selection on the ticket list boards. The breakdown 
 - Appendix A, refused writes with the check on: a bug in the same board's `apply`. The cause is confirmed and B1–B4 define the fix, so it can be planned and shipped independently. It is the more urgent of the two, because with the check on no cleanup can write at all.
   - It shares `apply` in `src/boards/ticketList/kind.ts` and its tests with this plan. Whichever lands second rebases onto the first.
 - Appendix B, slow loading: measured, nothing decided. It needs per-page timing and a choice by the developer before it can be planned. Its direction 4 would interact with A's B2.
+
+---
+
+## Planning Contract
+
+**Product Contract preservation:** Product Contract unchanged. The two questions it deferred to planning are resolved in KTD1 and KTD4, and the Dependencies note that left the format bump to planning is resolved in KTD3.
+
+### Key Technical Decisions
+
+- KTD1. **The selection is a list of ticket keys on the page in view.** `Selection` in `src/boards/ticketList/kind.ts` becomes `{ keys: string[] }` and the "all but these" form is removed, so a ticket selected out of view cannot be stored. Every reader still intersects the keys with the page rows, so a stale or hand-edited stored selection is harmless (R10). Chosen over keeping the all/only shape with a page filter: that shape can say "everything" and stays correct only if every reader remembers the filter. Serves R1, R6, R10.
+- KTD2. **The reducer, the Refresh path and Apply own every change to the selection.** `page` (only when the clamped page differs from the current one), `sort` and a finished Apply set `keys: []`. Refresh recomputes the page in view from the fresh reading, with the working sort, and keeps the keys of selectable tickets on it. The page script only displays what the view reports, because the session owns the selection. Serves R3, R4, R5.
+- KTD3. **Restore clears the selection through a new optional board-kind hook, and the stored format moves from 2 to 3.** `restored(working)` is applied where `interrupted` is applied, when a session is read back from the cache. The ticket list's version returns the working state with an empty selection and keeps the results. The format bump sends a session stored with the old selection shape through `revalidate`, which rebuilds it from its recipe with the existing notice. A bump alone would miss a same-format session restored after a restart, and `interrupted` reports a cut-off run, which the ticket list does not have. (session-settled: user-approved — chosen over restoring the stored selection and over keeping an interrupted Apply's remaining tickets selected; the developer confirmed both effects in the scoping synthesis.) Serves R2, R10 and instantiates the Key Decision "A restored board opens with nothing selected".
+- KTD4. **The count adds "on this page" only when the list has more than one page.** The view's `selectedCount` counts the page in view, and the action line and the heading both use it, so they never differ. A one-page list reads as it does today. (session-settled: user-approved — proposed in the scoping synthesis over a bare "50 selected" next to "134 tickets"; the developer confirmed.) Serves R7, R8.
+
+### High-Level Technical Design
+
+Every event that can touch the selection, and what it leaves behind:
+
+| Event | Selection afterwards | Where |
+| --- | --- | --- |
+| Open, or ask again with a new proposed move | Empty | `initialWorking`, `reopen` |
+| Restore from storage | Empty, results kept | `restored` hook |
+| Tick one ticket | Adds the key when the ticket is selectable and on the page in view | `reduce` `select` |
+| Select all, Select none | Every selectable key of the page in view, or empty | `reduce` |
+| Next or Previous page to another page | Empty | `reduce` `page` |
+| Sort | Empty | `reduce` `sort` |
+| Refresh | Keys still on the page in view after the re-read, the page clamped first | `reconcile` (refresh) |
+| Background check | Unchanged | `reconcile` (background) |
+| Each ticket written by Apply | Key removed as it is written and saved | `apply` progress |
+| Apply finished | Empty | `apply` |
+
+### Risks & Dependencies
+
+- Appendix A (refused writes) also changes `apply` in `src/boards/ticketList/kind.ts`. Whichever lands second rebases onto the first.
+- A board restored after an interrupted Apply no longer keeps the unfinished tickets selected. The finished tickets still show as done, and the developer ticks the rest again. This is the confirmed effect of R2.
+- The `restored` hook sits in shared session code. It is optional, no other board sets it, and `src/test/sessionManager.test.ts` proves a kind without it loads as before.
+- A stored session of format 2 is rebuilt from its query, so its last-result column is lost once. Boards open fresh anyway (`freshOnOpen`), so little is lost.
+
+### Considered and not built
+
+- A confirmation on Select all: the page rule already limits what it can reach, and nobody asked for one.
+- A notice for ticks cleared by a page change: the cleared ticks and the count on screen already show it.
+
+---
+
+## Implementation Units
+
+One pull request. The units run in this order because U3 reads the view that U1 changes.
+
+### U1. Page-scoped selection in the ticket list kind
+
+- **Goal:** The selection, the count, the Apply button and the plan cover only selectable tickets on the page in view, on every list, and every page change, Refresh and Apply treat the ticks as the table in the design above says.
+- **Requirements:** R1, R2, R3, R4, R5, R6, R7, R8, R9, R10. AE1 to AE7. Implements the Key Decisions "Selection belongs to the page in view", "Nothing selected by default", "The rule covers every ticket list board", "A page change clears the selection" and "Refresh keeps ticks on tickets still on the page in view", through KTD1, KTD2 and KTD4.
+- **Dependencies:** None.
+- **Files:**
+  - Modify: `src/boards/ticketList/kind.ts`
+  - Modify (test): `src/test/ticketListBoard.test.ts`, `src/test/ticketListCleanup.test.ts`
+- **Approach:**
+  1. Replace the `Selection` union with `{ keys: string[] }`, update `isSelected`, and raise `formatVersion` to 3.
+  2. `initialWorking` and `reopen` start with no keys, for every source and for a proposed move. Update their comments, which say every row starts selected.
+  3. In `reduce`, `select` refuses a ticket that is not on the page in view, with a reason that names the page, and keeps its two existing refusals (subtask, blocked). `select-all` takes the selectable rows of the page in view. `select-none` empties. `page` clears the keys only when the clamped page differs from the current clamped page. `sort` clears them.
+  4. `selectedRows` takes the page rows for every list, and the `isCleanup` fork goes. `view.selectedCount` counts from the same rows, `view.pageOnly` is removed from `TicketListView`, `applyButton` counts the same rows, and the empty-plan refusal reads "Select at least one ticket on this page." everywhere.
+  5. `reconcile` on Refresh builds the page in view from the fresh reading with the working sort and the clamped page, and keeps the keys of selectable tickets on it. The background check leaves the selection alone.
+  6. In `apply`, the progress report removes each written key, and the finished working state has no keys for every source. Remove the rule-source branch and its comment about the next tickets arriving selected.
+- **Patterns to follow:** The `open`, `act` and `apply` helpers at the top of each test file. The page-in-view helpers `orderedRows`, `pageRows` and `clampPage` in `kind.ts`; for Refresh, build the page from the fresh reading by passing `pageRows` a session whose `derived` is the fresh reading.
+- **Test scenarios:**
+  - Covers AE1. A cleanup of 134 tickets opens with `selectedCount` 0 and a disabled Apply. After `select-all`, `selectedCount` is 50, `totalRows` is 134 and the button reads "Move 50 tickets to Done".
+  - Covers AE2. With 3 tickets ticked on page 0, paging to page 1 leaves nothing selected, and paging back to page 0 leaves nothing selected.
+  - Covers AE3. With a tick on page 1, sorting by status shows page 0 with nothing selected. Sorting while already on page 0 also clears a tick.
+  - Asking for page 9 on a three-page list moves to page 2 and clears the ticks. Asking for page 9 again, already on page 2, keeps the ticks made there.
+  - Covers AE4. A cleanup of 120 tickets with 50 selected moves them, the 70 left show page 0 starting at the 51st ticket with `selectedCount` 0, and a plan without a new selection is refused with "Select at least one ticket on this page."
+  - Covers AE5. A list opened with a proposed status move and one with a proposed field change both open with the change filled in, `proposed` true and `selectedCount` 0. Asking again with a new proposed change leaves `selectedCount` 0.
+  - Covers AE6. A plain filter list of 120 tickets: `select-all` on page 0, then a field change and Apply, writes exactly 50 tickets, and `deps.fields` names none of PROJ-51 to PROJ-120.
+  - `select` of a ticket on page 2 while page 0 is in view is refused with a reason naming the page. A blocked ticket and a subtask keep their refusals. `select-all` skips a blocked ticket on the page.
+  - R10. A working state built by hand with `{ keys: ['PROJ-60', 'PROJ-3'] }` while page 0 is in view shows `selectedCount` 1, plans only PROJ-3, and the Apply button names 1 ticket.
+  - R8. For a one-ticket, a 50-ticket and a sorted selection, the number in the Apply button label equals `selectedCount` and the number of plan lines.
+  - Covers AE7. Five tickets ticked on page 0, one leaves the query, Refresh: the four left stay ticked and the fifth is gone. A background check at the same moment leaves all five keys as they were.
+  - Refresh on a shrinking list: tickets ticked on page 2 of 3, 60 earlier tickets leave the query, Refresh moves the board to page 1 and the ticked tickets that now sit on it stay ticked while ticks on tickets that are not shown are dropped.
+  - Refresh with a sort active keeps ticks according to the sorted page, not the original row order.
+  - An Apply interrupted after 2 of 5 saved tickets leaves the 3 unfinished keys in the last progress report. After a finished Apply the selection is empty on a cleanup, on a list with a proposed move and on a plain list.
+  - Update the existing tests that assume the old rules: "opens with a proposed change filled in and every row selected", "lays a newly proposed change over the session and selects every row", "keeps the selection across pages and plans every selected ticket", "loads the rule's tickets, every one selected", "brings the next tickets onto the page in view after an Apply, still selected", and "applies per page on a list opened with a proposed move too".
+- **Verification:** Both test files pass, `npm run compile` finds no remaining use of the removed `mode`, `except` or `pageOnly`, and no test reaches a ticket selected out of view.
+
+### U2. A restored board opens with nothing selected
+
+- **Goal:** A ticket list session read back from the cache, after a restart or from an older format, shows nothing selected, and other boards load exactly as before.
+- **Requirements:** R2, R10. AE8. Instantiates the Key Decision "A restored board opens with nothing selected" through KTD3.
+- **Dependencies:** U1 (the new selection shape and format version).
+- **Files:**
+  - Modify: `src/sessions/boardKind.ts`, `src/sessions/sessionManager.ts`, `src/boards/ticketList/kind.ts`
+  - Modify (test): `src/test/sessionManager.test.ts`, `src/test/ticketListBoard.test.ts`
+- **Approach:**
+  1. Add the optional `restored?(working: W): W` to the board-kind interface, documented as the working state of a session read back from the cache.
+  2. Apply it in `withoutRun` in `sessionManager.ts`, before `interrupted`, so `find` and `peek` both see it.
+  3. In the ticket list kind, return the working state with an empty selection and every other field unchanged, so the results and the page stay.
+- **Patterns to follow:** The `interrupted` hook beside it, and the "a stored ticket list of an older format" test, which writes a session to a real `SessionStore` and reads it back through a `SessionManager`.
+- **Test scenarios:**
+  - Covers AE8. A session stored at format 2 with a selection in the old `{ mode: 'all', except: [] }` shape is rebuilt from its query. The view shows the rebuilt-after-an-update notice, `selectedCount` 0 and a disabled Apply.
+  - A session stored at the current format with 3 tickets ticked and results recorded is read back through the manager: `selectedCount` 0, the results still on their rows.
+  - `peek` of the same stored session returns a working state with no keys.
+  - Restore after an interrupted Apply: the finished tickets show as done, nothing is selected, `select-all` on the page then plans only the tickets that were not written. Rewrite the existing "a new plan lists only the rest" assertion to this.
+  - In `sessionManager.test.ts`, a test kind that sets `restored` has it applied once at load, and a kind without it loads exactly as before.
+- **Verification:** The restore scenarios pass and `src/test/sessionManager.test.ts` shows no change in behavior for any kind without the hook.
+
+### U3. The page's count text and the page-at-a-time note
+
+- **Goal:** The board says what its count covers and tells every list's user that Apply writes the page in view.
+- **Requirements:** R7, R8, R11 (the note). Implements KTD4.
+- **Dependencies:** U1 (the view no longer carries `pageOnly`).
+- **Files:**
+  - Modify: `board-pages/ticket-list/page.js`
+  - Modify (test): `src/test/boardColumnPages.test.ts`
+- **Approach:**
+  1. Add one helper that returns "N selected", with " on this page" appended when `view.pageCount > 1`, and use it in the action line and in the heading, so the two always match.
+  2. Show the note "This board moves tickets a page at a time: Apply writes the selected tickets of the page in view." on every list, above the heading, for the change form and for the cleanup panel. It no longer depends on `pageOnly`.
+  3. Drop `pageOnly` from the view fixtures in the page tests.
+- **Patterns to follow:** The existing `must('selected-count')` assertions and the `view()` fixture in `src/test/boardColumnPages.test.ts`.
+- **Test scenarios:**
+  - Covers AE1. With `pageCount` 3, `totalRows` 134 and `selectedCount` 50, the action line reads "50 selected on this page" and the heading reads "134 ticket(s), 50 selected on this page".
+  - With `pageCount` 1 and `selectedCount` 2, the action line still reads "2 selected" (the existing assertion).
+  - The note shows for a plain list, for a list with a proposed change, and in the cleanup panel.
+- **Verification:** The page tests pass, and the wording matches the one the user manual quotes in U4.
+
+### U4. Documentation
+
+- **Goal:** The manual, the domain docs and the known-limitation entry describe the page rule for all three lists.
+- **Requirements:** R11.
+- **Dependencies:** U1, U3 (the wording to quote).
+- **Files:**
+  - Modify: `docs/manual/boards.md`, `docs/jira-flows.md`, `docs/known-limitations.md`, `CONCEPTS.md`
+- **Approach:**
+  1. `docs/manual/boards.md`, ticket list: replace "The selection holds across pages" with the page rule (tick tickets on the page in view, a page change clears the ticks), and say a proposed move opens with nothing selected. In the Refresh bullet, say Refresh keeps the ticks of tickets still on the page in view. In the closing bullet, say a restored board opens with nothing selected. Mention that a plain list applies a page at a time.
+  2. `docs/manual/boards.md`, Cleanup: replace "Every ticket starts selected" and "still selected" with the new behavior (nothing starts selected, the next tickets arrive unselected, Select all covers the page).
+  3. `docs/jira-flows.md`, the cleanup Apply paragraph: the next tickets move up onto the page unselected.
+  4. `docs/known-limitations.md` KL27: it now covers all three lists, and its description says applying across pages stays out.
+  5. `CONCEPTS.md` "Cleanup board": add that nothing starts selected, and refine "applies only the selected rows of the page being viewed" for every ticket list board.
+- **Test expectation:** none -- documentation only. `src/test/userDocsSync.test.ts` still has to pass, and a search of the docs for "holds across pages", "every row selected", "still selected" and "every ticket starts selected" returns nothing.
+- **Verification:** The search above is empty, and the quoted button and count wording matches U3.
+
+---
+
+## Verification Contract
+
+| Check | Command | Applies to |
+| --- | --- | --- |
+| Type check | `npm run compile` | Every unit |
+| Unit tests | `npm test` (Vitest; the project requires it green before every commit) | Every unit |
+| Focused runs while working | `npx vitest run src/test/ticketListBoard.test.ts src/test/ticketListCleanup.test.ts src/test/boardColumnPages.test.ts src/test/sessionManager.test.ts` | U1, U2, U3 |
+| Docs sync | `src/test/userDocsSync.test.ts`, run as part of `npm test` | U4 |
+
+The e2e smoke suite (`npm run test:e2e`) is not needed: no tool, command or setting changes.
+
+## Definition of Done
+
+- Every requirement R1 to R11 traces to a unit above, and every acceptance example AE1 to AE8 has a named test scenario.
+- `npm run compile` and `npm test` pass.
+- No `mode: 'all'`, `except`, `pageOnly` or "every row selected" wording remains in `src/`, `board-pages/` or the docs named in U4.
+- The user manual, `docs/jira-flows.md`, KL27 and the `CONCEPTS.md` entry describe the page rule.
+- Appendix A and Appendix B are not implemented, and the change adds no code that only they would use.
 
 ---
 
