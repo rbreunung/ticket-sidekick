@@ -41,7 +41,7 @@ The plain filter or JQL list goes further: its "Select all" also covers every pa
 - **Nothing selected by default.** (session-settled: user-directed — chosen over today's "every row starts selected" for cleanups and proposed moves: a write needs a deliberate tick on the visible page.) Governs R2, R4.
 - **The rule covers every ticket list board.** (session-settled: user-directed — chosen over the cleanup board only and over only the two lists that already apply per page: one rule means no list can write to tickets the developer never saw.) Governs R1, R9.
 - **A page change clears the selection.** (session-settled: user-directed — chosen over remembering ticks per page: what is visible is always all that is selected.) Governs R3, R4.
-- **Refresh keeps ticks on tickets still on the page in view.** A re-read is not a page change, so ticks on tickets still shown survive. (session-settled: user-approved — proposed in the scoping synthesis over clearing on every Refresh; the developer confirmed.) Governs R5.
+- **Refresh keeps ticks on tickets still on the page in view.** A re-read is not a page change, so ticks on tickets still shown survive, also when the board moves to the last page because its page no longer exists. (session-settled: user-directed — chosen over clearing on every Refresh and over clearing when a shrinking re-read moves the board to the last page.) Governs R5.
 - **A restored board opens with nothing selected.** A board stored before this change, or restored after a restart, does not bring back a selection that may span pages. (session-settled: user-approved — proposed in the scoping synthesis over restoring the stored selection; the developer confirmed.) Governs R2.
 
 ### Requirements
@@ -50,9 +50,9 @@ The plain filter or JQL list goes further: its "Select all" also covers every pa
 
 - R1. On every ticket list board, only selectable tickets on the page in view can be selected. Blocked tickets stay unselectable, and subtasks keep following their parent.
 - R2. A list opens with nothing selected. This holds for a cleanup, a list opened with a Copilot-proposed move, a list asked for again with a new proposed move, and a board restored from storage.
-- R3. Any change of the page in view clears the selection: Next page, Previous page, a sort change (which returns to page 1), and a re-read that shrinks the list so the page number is clamped.
+- R3. Any change of the page in view clears the selection: Next page, Previous page, and a sort change (which returns to page 1).
 - R4. After an Apply, nothing is selected. Tickets that move up onto the page after a cleanup's moved tickets leave the query arrive unselected.
-- R5. Refresh keeps the ticks of tickets that are still on the page in view after the re-read and drops all others.
+- R5. Refresh keeps the ticks of tickets that are still on the page in view after the re-read and drops all others. This holds when a shrinking list moves the board to the last page because its page no longer exists.
 
 **Count and controls**
 
@@ -82,7 +82,7 @@ The plain filter or JQL list goes further: its "Select all" also covers every pa
 
 ### Success Criteria
 
-- On every ticket list board, the selected count, the heading's selected number, the Apply button's number and the number of tickets actually written are always the same.
+- On every ticket list board, the selected count, the heading's selected number and the Apply button's number are always the same, and Apply attempts to write exactly those tickets. A ticket that Jira refuses or fails to write is reported as not written and does not count against this criterion; the refused-writes bug in Appendix A is such a case.
 
 ### Scope Boundaries
 
