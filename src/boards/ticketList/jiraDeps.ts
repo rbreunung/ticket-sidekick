@@ -1,6 +1,6 @@
 import { FILTER_ID_PATTERN } from '../../utils/jiraSystemFilters';
 import type { JiraAccess } from '../../tools/jiraTools/jiraAccess';
-import { TicketService } from '../../services/TicketService';
+import { ISSUE_KEY_PATTERN, TicketService } from '../../services/TicketService';
 import { discoverAndCacheWorkflow, loadWorkflowCache, resolveAndApplyTransition } from '../../services/WorkflowService';
 import { TemplateService } from '../../templates/TemplateService';
 import type { DiagLogger } from '../../utils/diagTypes';
@@ -165,13 +165,19 @@ export function ticketListJiraDeps(options: TicketListJiraOptions): TicketListDe
       return (await ticketService.getResolutions()).map(r => r.name);
     }),
 
+    // Read through a search, like the board's own reading: a search reports `updated` in whole seconds and a
+    // single-ticket read keeps the milliseconds, so times from the two never compare equal.
     readTicket: async key => {
-      const { client } = await jira();
+      if (!ISSUE_KEY_PATTERN.test(key)) throw new Error(`"${key}" is not a ticket key.`);
+      const { ticketService } = await jira();
       try {
-        const issue = await client.getIssue(key);
-        return { status: issue.fields.status.name, updated: typeof issue.fields.updated === 'string' ? issue.fields.updated : '' };
+        const found = (await ticketService.searchTicketsRaw(`key = "${key}"`, 1, ['updated'])).issues[0];
+        if (!found) return undefined;
+        return { status: found.fields.status?.name ?? '', updated: typeof found.fields.updated === 'string' ? found.fields.updated : '' };
       } catch (err) {
-        if ((err as { status?: unknown } | null)?.status === 404) return undefined;
+        // Jira answers a search for a key that does not exist with a 400 that says so.
+        const { status, message, body } = (err ?? {}) as { status?: unknown; message?: unknown; body?: unknown };
+        if (status === 400 && /does not exist/i.test(`${String(message)} ${String(body ?? '')}`)) return undefined;
         throw new Error(describeJiraFailure(err));
       }
     },

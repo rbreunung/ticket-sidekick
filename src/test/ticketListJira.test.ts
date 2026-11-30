@@ -2,6 +2,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { existsSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { ticketListJiraDeps } from '../boards/ticketList/jiraDeps';
+import { ticketListKind, type TicketListData, type TicketListRecipe, type TicketListWorking } from '../boards/ticketList/kind';
+import type { Session } from '../sessions/sessionTypes';
 import type { IJiraClient, JiraIssue } from '../jira/IJiraClient';
 import type { JiraAccess } from '../tools/jiraTools/jiraAccess';
 import { MockJiraClient } from './mocks/MockJiraClient';
@@ -45,15 +47,80 @@ describe('reading a ticket list from Jira', () => {
     await expect(d.search('nonsense', 10, [])).rejects.toThrow(/^Jira answered HTTP 400/);
   });
 
-  it('reads a ticket as it is now, and reports one that is gone as gone', async () => {
+  it('reads a ticket as it is now through a search, and reports one that is gone as gone', async () => {
+    const queries: string[] = [];
     const d = deps({
-      getIssue: async (key: string) => {
-        if (key === 'PROJ-9') throw Object.assign(new Error('not found'), { status: 404 });
-        return issue(1, 'In Review');
+      searchJql: async (jql: string) => {
+        queries.push(jql);
+        if (jql.includes('PROJ-9')) throw Object.assign(new Error('Jira answered HTTP 400'), { status: 400, body: '{"errorMessages":["An issue with key \'PROJ-9\' does not exist for field \'key\'."]}' });
+        return { issues: [issue(1, 'In Review')], total: 1 };
       },
+      getIssue: async () => { throw new Error('the single-ticket read spells the update time with milliseconds'); },
     } as never);
     expect(await d.readTicket('PROJ-1')).toEqual({ status: 'In Review', updated: 't1' });
     expect(await d.readTicket('PROJ-9')).toBeUndefined();
+    expect(queries).toEqual(['key = "PROJ-1"', 'key = "PROJ-9"']);
+  });
+
+  it('reports a ticket the search no longer returns as gone, and fails on any other refusal', async () => {
+    const empty = deps({ searchJql: async () => ({ issues: [], total: 0 }) } as never);
+    expect(await empty.readTicket('PROJ-1')).toBeUndefined();
+    const refused = deps({ searchJql: async () => { throw Object.assign(new Error('x'), { status: 403 }); } } as never);
+    await expect(refused.readTicket('PROJ-1')).rejects.toThrow(/^Jira answered HTTP 403/);
+  });
+
+  it('puts only a ticket key into the query', async () => {
+    const d = deps({ searchJql: async () => { throw new Error('must not search'); } } as never);
+    await expect(d.readTicket('PROJ-1" OR project = X')).rejects.toThrow('is not a ticket key');
+  });
+});
+
+describe('the check before writing, against the way Jira spells update times', () => {
+  const searched = '2026-11-13T21:15:36.000+0100';
+  const single = '2026-11-13T21:15:36.063+0100';
+  const at = (updated: string) => ({ ...issue(1, 'Open'), fields: { ...issue(1, 'Open').fields, updated } });
+
+  async function board(client: Partial<IJiraClient>) {
+    const d = deps(client as never);
+    const validated = await ticketListKind.validate({ jql: 'project = PROJ', change: { type: 'transition', status: 'Closed' } }, d);
+    if (!validated.ok) throw new Error(validated.reason);
+    const base = { id: 'a'.repeat(24), kind: 'ticket-list', formatVersion: 3, revision: 1, createdAt: 0, lastUsedAt: 0, recipe: validated.recipe, derived: await ticketListKind.read(validated.recipe, d) };
+    const opened = { ...base, working: ticketListKind.initialWorking(validated.recipe) } as Session<TicketListRecipe, TicketListData, TicketListWorking>;
+    const selected = ticketListKind.reduce(opened, { type: 'select-all' });
+    if (!selected.ok) throw new Error(selected.reason);
+    const session = { ...opened, working: selected.working };
+    const planned = ticketListKind.plan!(session, { type: 'apply' });
+    if (!planned.ok) throw new Error(planned.reason);
+    return { d, session, plan: planned.plan };
+  }
+
+  it('writes a ticket whose real update time has milliseconds, and does not call its own write a change by someone else', async () => {
+    const executed: unknown[] = [];
+    const { d, session, plan } = await board({
+      searchJql: async () => ({ issues: [at(searched)], total: 1 }),
+      getIssue: async () => at(single),
+      getTransitions: async () => [{ id: '31', name: 'Close', to: { name: 'Closed' } }],
+      executeTransition: async (...args: unknown[]) => { executed.push(args); },
+    });
+    const applied = await ticketListKind.apply!(session, plan, d);
+    expect(applied.results).toEqual([{ target: 'PROJ-1', outcome: 'done' }]);
+    expect(executed).toHaveLength(1);
+    const checked = ticketListKind.reconcile({ ...session, derived: applied.derived, working: applied.working }, await ticketListKind.read(session.recipe, d), 'background');
+    expect(checked.working.outOfDate).toBeNull();
+  });
+
+  it('still refuses a ticket whose search time changed after the board read it', async () => {
+    let reads = 0;
+    const executed: unknown[] = [];
+    const { d, session, plan } = await board({
+      searchJql: async () => ({ issues: [at(reads++ === 0 ? searched : '2026-11-13T21:15:37.000+0100')], total: 1 }),
+      getIssue: async () => at(single),
+      getTransitions: async () => [{ id: '31', name: 'Close', to: { name: 'Closed' } }],
+      executeTransition: async (...args: unknown[]) => { executed.push(args); },
+    });
+    const applied = await ticketListKind.apply!(session, plan, d);
+    expect(applied.results).toEqual([{ target: 'PROJ-1', outcome: 'refused', reason: 'changed in Jira since the board read it' }]);
+    expect(executed).toHaveLength(0);
   });
 });
 
