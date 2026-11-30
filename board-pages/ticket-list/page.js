@@ -171,7 +171,7 @@ function render(view, board, busy, state) {
     outOfDateBanner(view),
     view.truncated ? h('p', { class: 'banner' }, `More tickets match than are listed; showing the first ${view.totalRows}. Narrow the query to see the rest.`) : null,
     view.cleanup ? cleanupPanel(view, board, locked, busy, state) : changeForm(view, board, locked, busy, state),
-    h('p', { class: 'muted' }, 'This board moves tickets a page at a time: Apply writes the selected tickets of the page in view.'),
+    h('p', { class: 'muted' }, 'This board moves tickets a page at a time: Apply writes the selected tickets of the page in view, and changing the page clears the selection.'),
     h('h2', {}, `${view.totalRows} ticket(s), ${selectedText(view)}`),
     h('div', { class: 'bar' },
       h('vscode-button', { id: 'select-all', secondary: true, disabled: locked || view.totalRows === 0, onClick: () => board.act({ type: 'select-all' }) }, 'Select all'),

@@ -139,7 +139,7 @@ describe('the ticket list action line', () => {
   });
 
   it('tells every list, the cleanup board included, that Apply writes the page in view', async () => {
-    const note = 'This board moves tickets a page at a time: Apply writes the selected tickets of the page in view.';
+    const note = 'This board moves tickets a page at a time: Apply writes the selected tickets of the page in view, and changing the page clears the selection.';
     const cleanup = { rule: 'Close released bugs', targetState: 'Done', needsResolution: false, resolutions: [], warnings: [], resolution: null };
     for (const over of [{}, { proposed: true }, { cleanup, change: null }]) {
       await load('ticket-list', '../../board-pages/ticket-list/page.js', view(over), { state: preferences });
