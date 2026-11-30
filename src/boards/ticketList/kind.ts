@@ -14,9 +14,7 @@ import { sameUpdatedTime } from '../../utils/updatedTime';
 // change (a move to a status, or a field value) that is applied to the selected tickets after a
 // preview. The agent may open it with a proposed change; it never gets the rows. The rows are
 // shown a page at a time, and a board whose tickets changed in Jira says so and offers only
-// Refresh, so nothing is applied to tickets the developer has not seen as they are now. Nothing
-// starts selected, only tickets on the page in view can be ticked, and every page change, Apply and
-// restart empties the selection: what is ticked is exactly what Apply writes.
+// Refresh, so nothing is applied to tickets the developer has not seen as they are now.
 //
 // A cleanup is the same board loaded from a rule in `.jira-templates.json`: the rule's tickets
 // with their open subtasks beneath them, each moving to the rule's target status. Only parents are
@@ -299,9 +297,14 @@ function pageRows(session: ListSession): TicketRow[] {
   return rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 }
 
+/** The rows of the page in view that can be ticked. */
+function selectablePageRows(session: ListSession): TicketRow[] {
+  return pageRows(session).filter(selectable);
+}
+
 /** The tickets an Apply writes: the selected ones of the page in view, whatever else a stored selection names. */
 function selectedRows(session: ListSession): TicketRow[] {
-  return pageRows(session).filter(row => selectable(row) && isSelected(session.working.selection, row.key));
+  return selectablePageRows(session).filter(row => isSelected(session.working.selection, row.key));
 }
 
 /** Every ticket on the board, subtasks included, for noticing what changed in Jira. */
@@ -500,7 +503,6 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     return source.type === 'filter' ? `Filter "${source.name}"` : `JQL: ${source.jql}`;
   },
 
-  // Nothing starts selected: a write needs a tick on a ticket the developer sees.
   initialWorking: recipe => ({
     selection: { keys: [] },
     page: 0,
@@ -526,7 +528,7 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     return ticketListKind.validate({ ...input, ...(proposed ? { change: proposed } : {}) }, deps);
   },
 
-  // Asked for again with a new proposed change: the change replaces the old one and nothing is selected.
+  // Asked for again with a new proposed change: the change replaces the old one.
   // A saved filter asked for again whose query changed in Jira marks the list out of date, so Refresh reads it with the new query.
   reopen: (session, recipe) => {
     const working = recipe.proposed && recipe.source.type !== 'rule'
@@ -575,7 +577,7 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     const results = Object.fromEntries(Object.entries(session.working.results).filter(([key]) => listed.has(key)));
     const page = clampPage(session.working.page, fresh.data.rows.length);
     const refreshed = { ...session, derived: fresh, working: { ...session.working, page } };
-    const onPage = new Set(pageRows(refreshed).filter(selectable).map(row => row.key));
+    const onPage = new Set(selectablePageRows(refreshed).map(row => row.key));
     const selection: Selection = { keys: session.working.selection.keys.filter(k => onPage.has(k)) };
     return { derived: fresh, working: { ...session.working, selection, outOfDate: null, results, page } };
   },
@@ -586,9 +588,10 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     const parentOf = new Map(session.derived.data.rows.flatMap(r => (r.subtasks ?? []).map(sub => [sub.key, r.key] as const)));
     if (action?.type === 'page') {
       if (typeof action.page !== 'number' || !Number.isFinite(action.page)) return { ok: false, reason: 'Unknown page.' };
-      const page = clampPage(action.page, session.derived.data.rows.length);
-      // The ticks belong to the page they were made on.
-      return { ok: true, working: { ...working, page, selection: page === clampPage(working.page, session.derived.data.rows.length) ? working.selection : { keys: [] } } };
+      const rowCount = session.derived.data.rows.length;
+      const page = clampPage(action.page, rowCount);
+      const samePage = page === clampPage(working.page, rowCount);
+      return { ok: true, working: { ...working, page, selection: samePage ? working.selection : { keys: [] } } };
     }
     if (working.outOfDate) return { ok: false, reason: OUT_OF_DATE };
     switch (action?.type) {
@@ -603,7 +606,7 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
         const keys = on ? [...new Set([...working.selection.keys, key])] : working.selection.keys.filter(k => k !== key);
         return { ok: true, working: { ...working, selection: { keys } } };
       }
-      case 'select-all': return { ok: true, working: { ...working, selection: { keys: pageRows(session).filter(selectable).map(row => row.key) } } };
+      case 'select-all': return { ok: true, working: { ...working, selection: { keys: selectablePageRows(session).map(row => row.key) } } };
       case 'select-none': return { ok: true, working: { ...working, selection: { keys: [] } } };
       case 'resolution': {
         const info = session.derived.data.cleanup;
@@ -655,7 +658,7 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     let finished = 0;
     /**
      * Saves what is finished before the next write. A written ticket leaves the selection, so a
-     * board brought back after an interruption plans only the rest.
+     * board restored after an interruption plans only the rest.
      */
     const report = async () => {
       finished++;
@@ -753,8 +756,6 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
         return { target: t.key, outcome, ...(reason !== undefined ? { reason } : {}) };
       }),
       derived,
-      // Nothing stays selected: a cleanup's next tickets move up onto the page in view unticked, and the
-      // developer ticks the ones to write next.
       working: {
         ...session.working,
         selection: { keys: [] },

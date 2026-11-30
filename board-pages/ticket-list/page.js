@@ -24,7 +24,6 @@ function describe(change) {
   return `Set ${change.field} to "${change.value}".`;
 }
 
-/** How many tickets are selected. Ticks are only ever on the page in view, so a list of several pages says so. */
 function selectedText(view) {
   return `${view.selectedCount} selected${view.pageCount > 1 ? ' on this page' : ''}`;
 }

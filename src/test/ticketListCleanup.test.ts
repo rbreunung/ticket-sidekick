@@ -86,7 +86,6 @@ async function apply(session: ListSession, deps: Fake) {
   return { plan: planned.plan, applied, session: { ...session, derived: applied.derived, working: applied.working } as ListSession };
 }
 
-/** A cleanup opens with nothing selected; the developer ticks the page in view. */
 async function openSelected(deps: Fake, input?: unknown): Promise<ListSession> {
   return act(await open(deps, input), { type: 'select-all' });
 }
