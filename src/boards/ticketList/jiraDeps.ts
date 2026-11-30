@@ -8,7 +8,7 @@ import { describeJiraFailure } from '../../utils/jiraFailureText';
 import type { JiraFieldMeta } from '../../jira/IJiraClient';
 import { isEmptyRendered, renderFieldValue } from '../../services/fieldText';
 import { resolveExtraColumns } from '../../services/extraColumns';
-import type { ExtraColumn, TicketListDeps, TicketRow } from './kind';
+import type { ExtraColumn, SearchProgress, TicketListDeps, TicketRow } from './kind';
 
 // What the ticket list board needs from Jira, built on the services the Jira tools use: the same
 // search, the same move (direct, along the cached workflow, or after discovering it once) and the
@@ -16,6 +16,8 @@ import type { ExtraColumn, TicketListDeps, TicketRow } from './kind';
 // reaches the page.
 
 const PAGE_SIZE = 100;
+/** The fields a ticket row shows or needs; the search asks for these and the extra columns, and nothing else. */
+const ROW_FIELDS = ['summary', 'status', 'issuetype', 'assignee', 'priority', 'updated', 'parent'];
 
 export interface TicketListJiraOptions {
   getJira(): Promise<JiraAccess>;
@@ -107,15 +109,19 @@ export function ticketListJiraDeps(options: TicketListJiraOptions): TicketListDe
       }
     },
 
-    search: (jql, limit, extraFieldIds) => guarded(async () => {
+    search: (jql, limit, extraFieldIds, onPage?: (progress: SearchProgress) => void) => guarded(async () => {
       const { ticketService } = await jira();
       const meta = extraFieldIds.length > 0 ? await metaById() : new Map<string, JiraFieldMeta>();
       const rows: TicketRow[] = [];
       let startAt = 0;
       let token: string | undefined;
       let more = true;
+      let pages = 0;
       while (more && rows.length < limit) {
-        const page = await ticketService.searchTicketsRaw(jql, Math.min(PAGE_SIZE, limit - rows.length), ['updated', 'parent', ...extraFieldIds], startAt, token);
+        const started = options.now();
+        const page = await ticketService.searchTicketsRaw(jql, Math.min(PAGE_SIZE, limit - rows.length), extraFieldIds, startAt, token, ROW_FIELDS);
+        pages++;
+        options.onDiag?.('info', 'Ticket list: read a page of tickets', { page: pages, rows: page.issues.length, ms: options.now() - started });
         for (const issue of page.issues) {
           rows.push({
             key: issue.key,
@@ -135,6 +141,8 @@ export function ticketListJiraDeps(options: TicketListJiraOptions): TicketListDe
         token = page.nextPageToken;
         const total = page.total;
         more = page.issues.length > 0 && page.isLast !== true && (token !== undefined || total === undefined || startAt < total);
+        const expected = total === undefined ? 0 : Math.ceil(Math.min(total, limit) / PAGE_SIZE);
+        if (onPage && expected > 1) onPage({ page: pages, pages: expected, read: rows.length, total: Math.min(total ?? rows.length, limit) });
       }
       return { rows, truncated: more };
     }),

@@ -20,6 +20,8 @@ interface Deps {
   failRead?: boolean;
   /** A read that waits for the test, to hold a check that is under way. */
   baseGate?: Promise<void>;
+  /** What the read reports about how far it has come, before it waits on `baseGate`. */
+  readNote?: string;
   modes?: string[];
   /** Apply stops with an error after this many targets, as if the window closed mid-write. */
   stopAfter?: number;
@@ -81,8 +83,9 @@ function makeKind(formatVersion = 1, options: KindOptions = {}): BoardKind<Recip
     sourceKey: r => r.project.toUpperCase(),
     sourceLabel: r => r.project,
     initialWorking: () => ({ selected: [] }),
-    read: async (_r, deps) => {
+    read: async (_r, deps, report) => {
       deps.reads.count++;
+      if (deps.readNote) report?.(deps.readNote);
       await deps.baseGate;
       if (deps.failRead) throw new Error('Jira answered 503');
       return { readAt: deps.reads.count, fingerprints: {}, data: { tickets: { ...deps.tickets } } };
@@ -176,6 +179,24 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+});
+
+describe('a board that is reading', () => {
+  it('shows how far the reading has come while it runs, and nothing once it is done', async () => {
+    let release!: () => void;
+    source.baseGate = new Promise<void>(resolve => { release = resolve; });
+    source.readNote = 'Read page 1 of 2 (100 of 150 tickets).';
+    const m = manager();
+    const opened = await m.open('demo', { project: 'PROJ' });
+    if (!opened.ok) throw new Error(opened.reason);
+    let state = await m.state('demo', opened.id);
+    while (state.readNote === undefined && state.status === 'building') state = await m.state('demo', opened.id, state.tick, 1000);
+    expect(state).toMatchObject({ status: 'building', readNote: 'Read page 1 of 2 (100 of 150 tickets).' });
+    release();
+    const done = await ready(m, opened.id);
+    expect(done.status).toBe('ready');
+    expect(done.readNote).toBeUndefined();
+  });
 });
 
 describe('opening a board', () => {

@@ -15,7 +15,7 @@ execution: code
 - **Objective:** On every ticket list board, the tickets a developer sees ticked on the page in view are exactly the tickets that are selected, counted and written. No ticket is ever selected without being visible.
 - **Product authority:** This Product Contract. The requirements and decisions below were settled with the developer who owns the boards.
 - **Also built on this branch, outside the requirements:** Appendix A, writes refused as "changed in Jira" with the check on: the check and the read after a write now go through a search, like the board's own reading.
-- **Not in scope, handed over in the Appendix:** (B) slow loading of the cleanup board: measured, no fix decided.
+- **Also built on this branch, outside the requirements:** Appendix B directions 1 and 3, chosen by the user: the board says how far a long reading has come, and the search asks Jira only for the fields the board shows. The effect on load time is unmeasured; the output channel now logs each page's time so it can be measured. Directions 2 and 4 are not built.
 - **Means:** The selection becomes a list of ticket keys on the page in view, cleared by every page change, every Apply and every restore (KTD1, KTD2, KTD3).
 - **Execution profile:** One pull request, type `fix`. Code, tests and docs ship together. `ce-work` implements the units, then commits, pushes and finishes the work.
 - **Stop conditions:** Stop and ask if a requirement cannot be met without writing across pages, or if a requirement turns out to need a change to how sessions restore (KTD3).
@@ -93,7 +93,7 @@ The plain filter or JQL list goes further: its "Select all" also covers every pa
 - Applying across several pages in one run, with or without a confirmation, is deferred. KL27 stays a known limitation and now covers all three lists.
 - Remembering ticks per page is rejected per the Key Decisions.
 - A page size other than 50, and a "select the whole list" control, are out of scope.
-- The slow loading is separate work; see Appendix B. The refused-writes bug (Appendix A) was fixed on the same branch because the user asked for it.
+- Parallel page reads and skipping the re-read after Apply (Appendix B directions 2 and 4) are not built. The refused-writes bug (Appendix A) and Appendix B directions 1 and 3 were built on the same branch because the user asked for them.
 
 ### Dependencies / Assumptions
 
@@ -116,7 +116,7 @@ The plain filter or JQL list goes further: its "Select all" also covers every pa
 This plan covers page-scoped selection on the ticket list boards. The breakdown below is the current understanding, not a committed roadmap.
 
 - Appendix A, refused writes with the check on: a bug in the same board's `apply`. Fixed on this branch at the user's request: `readTicket` in `src/boards/ticketList/jiraDeps.ts` reads through a search, so the check and the read after a write spell the time like the board's own reading. Tests: `src/test/ticketListJira.test.ts`.
-- Appendix B, slow loading: measured, nothing decided. It needs per-page timing and a choice by the developer before it can be planned. Its direction 4 would interact with A's B2.
+- Appendix B, slow loading: directions 1 and 3 were built on this branch at the user's request; directions 2 and 4 stay open and need the per-page timing the output channel now logs. Direction 4 would interact with the refused-writes fix.
 
 ---
 
@@ -256,7 +256,7 @@ The e2e smoke suite (`npm run test:e2e`) is not needed: no tool, command or sett
 - `npm run compile` and `npm test` pass.
 - No `mode: 'all'`, `except` or `pageOnly` remains in `src/boards/ticketList/`, `board-pages/ticket-list/` or their tests, and the docs named in U4 no longer say the selection holds across pages or that every row starts selected.
 - The user manual, `docs/jira-flows.md`, KL27 and the `CONCEPTS.md` entry describe the page rule.
-- Appendix B is not implemented, and the change adds no code that only it would use. Appendix A is fixed through `readTicket`, with its tests.
+- Appendix B directions 2 and 4 are not implemented. Appendix A is fixed through `readTicket`, and Appendix B directions 1 and 3 through the reading note and the field list, each with tests.
 
 ---
 

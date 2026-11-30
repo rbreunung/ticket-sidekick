@@ -36,6 +36,8 @@ export interface BoardState {
   error?: string;
   /** What kind of failure `error` is, when the board kind names it (e.g. `report-not-found`), so the page can offer the way out. */
   errorCode?: string;
+  /** How far a reading that is under way has come, when the board kind reports it. */
+  readNote?: string;
   /** The last check against the sources failed on a board that writes: nothing is applied until one passes. */
   writesBlocked: boolean;
   /** Set while an Apply runs: how many of its targets are finished. The page disables its controls meanwhile. */
@@ -90,6 +92,8 @@ interface Entry {
   error?: string;
   errorCode?: string;
   applying?: { done: number; total: number };
+  /** How far the reading that is under way has come. */
+  readNote?: string;
   /** The kind's preferences as last read; read on every state request and after each change. */
   preferences?: Record<string, boolean>;
   /** The last read of the board's own settings failed; the warning is logged once until a read works. */
@@ -237,7 +241,7 @@ export class SessionManager {
   private async build(entry: Entry): Promise<void> {
     const { kind } = entry.reg;
     try {
-      const derived = await kind.read(entry.recipe, await entry.reg.deps());
+      const derived = await kind.read(entry.recipe, await entry.reg.deps(), this.readReporter(entry));
       const now = this.deps.now();
       entry.session = {
         id: entry.id, kind: kind.kind, formatVersion: kind.formatVersion, revision: 1,
@@ -254,7 +258,16 @@ export class SessionManager {
       entry.error = messageOf(err);
       entry.errorCode = errorCodeOf(err);
     }
+    entry.readNote = undefined;
     this.changed(entry);
+  }
+
+  /** What a reading calls to say how far it has come; the page picks the note up with the state. */
+  private readReporter(entry: Entry): (note: string) => void {
+    return note => {
+      entry.readNote = note;
+      this.changed(entry);
+    };
   }
 
   /** Reads the sources again and lays the working state over the fresh reading. */
@@ -267,7 +280,7 @@ export class SessionManager {
     this.changed(entry);
     try {
       const { kind } = entry.reg;
-      const fresh = await kind.read(session.recipe, await entry.reg.deps());
+      const fresh = await kind.read(session.recipe, await entry.reg.deps(), this.readReporter(entry));
       const merged = kind.reconcile(session, fresh, mode);
       if (unchanged(session, merged)) {
         // Nothing changed: only the read time moves, and the revision stays, so an open preview stays valid.
@@ -285,6 +298,7 @@ export class SessionManager {
       entry.errorCode = errorCodeOf(err);
     }
     entry.status = 'ready';
+    entry.readNote = undefined;
     this.changed(entry);
   }
 
@@ -358,6 +372,7 @@ export class SessionManager {
       ...(entry.errorCode ? { errorCode: entry.errorCode } : {}),
       writesBlocked: this.writesBlocked(entry),
       ...(entry.applying ? { applying: { ...entry.applying } } : {}),
+      ...(entry.readNote && (entry.status === 'building' || entry.status === 'checking') ? { readNote: entry.readNote } : {}),
       ...(entry.runs.size > 0 ? { running: [...entry.runs.values()].map(r => ({ ...r.state })) } : {}),
       ...(entry.preferences ? { preferences: { ...entry.preferences } } : {}),
       view: session ? kind.view(session) : undefined,

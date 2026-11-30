@@ -643,6 +643,25 @@ describe('a stored ticket list of an older format', () => {
   });
 });
 
+describe('reading a list of several pages', () => {
+  it('reports each search page as it is read, with the page count, and nothing for a list of one page', async () => {
+    const deps = fake();
+    deps.search = async (_jql, _limit, _ids, onPage) => {
+      onPage?.({ page: 1, pages: 3, read: 100, total: 250 });
+      onPage?.({ page: 2, pages: 3, read: 200, total: 250 });
+      return { rows: [row(1)], truncated: false };
+    };
+    const validated = await ticketListKind.validate({ jql: 'project = PROJ' }, deps);
+    if (!validated.ok) throw new Error(validated.reason);
+    const notes: string[] = [];
+    await ticketListKind.read(validated.recipe, deps, note => notes.push(note));
+    expect(notes).toEqual(['Read page 1 of 3 (100 of 250 tickets).', 'Read page 2 of 3 (200 of 250 tickets).']);
+    const quiet: string[] = [];
+    await ticketListKind.read(validated.recipe, fake(), note => quiet.push(note));
+    expect(quiet).toEqual([]);
+  });
+});
+
 describe('a saved filter whose query changes in Jira', () => {
   /**
    * A Jira with one saved filter, id 42, whose query and name the test changes. A search lists the

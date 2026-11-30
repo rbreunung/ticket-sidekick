@@ -154,6 +154,14 @@ export type TicketListAction =
   | { type: 'resolution'; resolution: string | null }
   | { type: 'apply' };
 
+/** How far a search of several pages has come. */
+export interface SearchProgress {
+  page: number;
+  pages: number;
+  read: number;
+  total: number;
+}
+
 export interface TicketListDeps {
   jiraConfigured(): Promise<boolean>;
   baseUrl(): Promise<string | undefined>;
@@ -161,7 +169,8 @@ export interface TicketListDeps {
   resolveFilter(filter: string): Promise<{ id: string; name: string; jql: string } | string>;
   /** The extra columns the settings ask for, with their field names. */
   extraColumns(): Promise<Record<ColumnSet, ExtraColumn[]>>;
-  search(jql: string, limit: number, extraFieldIds: string[]): Promise<{ rows: TicketRow[]; truncated: boolean }>;
+  /** Called after each page of a search of more than one page: which page, of how many, and how many tickets of the total. */
+  search(jql: string, limit: number, extraFieldIds: string[], onPage?: (progress: SearchProgress) => void): Promise<{ rows: TicketRow[]; truncated: boolean }>;
   /** The ticket as it is now, or undefined when it no longer exists. */
   readTicket(key: string): Promise<{ status: string; updated: string } | undefined>;
   /** Moves a ticket; resolves with a note on success, rejects with a short reason. */
@@ -370,14 +379,19 @@ function sourceTitle(source: ListSource): string {
   return source.type === 'filter' ? `Tickets: filter "${source.name}"` : 'Tickets: JQL search';
 }
 
+/** What a reading says after each page of a search of several pages, so a slow reading shows how far it has come. */
+function pageNote(report: ((note: string) => void) | undefined, what = 'tickets'): ((progress: SearchProgress) => void) | undefined {
+  return report && (({ page, pages, read, total }) => report(`Read page ${page} of ${pages} (${read} of ${total} ${what}).`));
+}
+
 /** Reads a cleanup rule's tickets, their open subtasks and whether a path takes each to its target. */
-async function readCleanup(source: Extract<ListSource, { type: 'rule' }>, deps: TicketListDeps, fieldIds: string[]) {
+async function readCleanup(source: Extract<ListSource, { type: 'rule' }>, deps: TicketListDeps, fieldIds: string[], report?: (note: string) => void) {
   const found = lookupCleanupRule(await deps.cleanupRules(), source.name);
   if (!found.ok) throw new Error(`The cleanup rule "${source.name}" cannot be read: ${found.reason}`);
   const rule = found.rule;
   const query = buildCleanupQuery(rule, source.fixVersion);
   const targets = cleanupTargets(rule);
-  const { rows: parents, truncated } = await deps.search(query.jql, MAX_LIST_ROWS, fieldIds);
+  const { rows: parents, truncated } = await deps.search(query.jql, MAX_LIST_ROWS, fieldIds, pageNote(report));
 
   const subtasksOf = new Map<string, TicketRow[]>();
   // Parents whose open subtasks could not all be read: closing one could leave a subtask nobody saw open.
@@ -387,7 +401,7 @@ async function readCleanup(source: Extract<ListSource, { type: 'rule' }>, deps: 
     for (let i = 0; i < keys.length; i += SUBTASK_KEYS_PER_QUERY) {
       const chunk = keys.slice(i, i + SUBTASK_KEYS_PER_QUERY);
       const [jql] = buildSubtaskQueries(chunk, targets.subtaskTargetState);
-      const { rows, truncated: more } = await deps.search(jql, MAX_SUBTASK_ROWS, fieldIds);
+      const { rows, truncated: more } = await deps.search(jql, MAX_SUBTASK_ROWS, fieldIds, pageNote(report, 'subtasks'));
       if (more) chunk.forEach(key => unreadSubtasks.add(key));
       for (const sub of rows) if (sub.parent) subtasksOf.set(sub.parent, [...(subtasksOf.get(sub.parent) ?? []), sub]);
     }
@@ -538,12 +552,12 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     return { ...working, outOfDate: { ...(working.outOfDate ?? { changed: [], gone: [], added: 0 }), queryChanged: true } };
   },
 
-  read: async (recipe, deps) => {
+  read: async (recipe, deps, report) => {
     const columns = await deps.extraColumns();
     const fieldIds = [...new Set([...columns.search, ...columns.cleanup].map(c => c.id))];
     const baseUrl = await deps.baseUrl();
     if (recipe.source.type === 'rule') {
-      const cleanup = await readCleanup(recipe.source, deps, fieldIds);
+      const cleanup = await readCleanup(recipe.source, deps, fieldIds, report);
       return { readAt: deps.now(), fingerprints: {}, data: { ...cleanup, columns, baseUrl } };
     }
     if (recipe.source.type === 'filter') {
@@ -552,11 +566,11 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
       // fails, the list is still current and says that the query shown is the one it opened with.
       const filter = await deps.resolveFilter(recipe.source.id);
       const known = typeof filter === 'string' ? undefined : filter;
-      const { rows, truncated } = await deps.search(filterSearchJql(recipe.source.id, known?.jql ?? recipe.source.jql), MAX_LIST_ROWS, fieldIds);
+      const { rows, truncated } = await deps.search(filterSearchJql(recipe.source.id, known?.jql ?? recipe.source.jql), MAX_LIST_ROWS, fieldIds, pageNote(report));
       const query = known ? { jql: known.jql, filterName: known.name } : { queryUnread: true as const };
       return { readAt: deps.now(), fingerprints: {}, data: { rows, truncated, columns, baseUrl, ...query } };
     }
-    const { rows, truncated } = await deps.search(recipe.source.jql, MAX_LIST_ROWS, fieldIds);
+    const { rows, truncated } = await deps.search(recipe.source.jql, MAX_LIST_ROWS, fieldIds, pageNote(report));
     return { readAt: deps.now(), fingerprints: {}, data: { rows, truncated, columns, baseUrl } };
   },
 

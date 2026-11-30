@@ -39,6 +39,7 @@ Copilot opens this board whenever you ask to see a list of tickets or to change 
 
 - **Narrowing.** Ask for a fix version, a sprint, an assignee ("me" for yourself) or your team ("my team's open bugs", using `ticketSidekick.jira.myTeamJql`), and Copilot opens the board on the narrowed query; the query is shown under the title. A name that matches more than one version or sprint is named back in chat, and nothing opens.
 - **View in Jira.** The **View in Jira** button next to the query opens Jira's issue search on the same query in your browser, with every matching ticket, also those beyond the board's 300. A saved filter opens the filter itself in Jira. A cleanup opens the rule's query, fix version included.
+- **Reading a long list.** A list is read from Jira 100 tickets at a time, up to 300. While a list of more than one page is read, the header says how far it has come, for example "Reading… Read page 2 of 3 (200 of 250 tickets).", and the Ticket Sidekick output channel logs how long each page took. The board asks Jira only for the fields it shows, plus your extra columns.
 - **Extra columns.** A list shows one more column for each field id in `ticketSidekick.jira.searchFields`. A list opened with a proposed move, and a cleanup, shows `ticketSidekick.jira.cleanupFields` instead. Click an extra column's title to sort by it, in natural order with empty values last; sorting starts again on the first page.
 
 **Changing several tickets**

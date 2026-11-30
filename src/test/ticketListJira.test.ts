@@ -42,6 +42,43 @@ describe('reading a ticket list from Jira', () => {
     expect(calls.slice(0, 3)).toEqual([0, 100, 200]);
   });
 
+  it('reports each page of a list of several pages, and none for a list of one page, and logs how long each took', async () => {
+    const logs: Array<[string, Record<string, unknown> | undefined]> = [];
+    const access = { configured: true, config: { baseUrl: 'https://jira.example.com', token: 'x', searchFields: [], cleanupFields: [] }, client: {
+      searchJql: async (_jql: string, max?: number, startAt?: number) => {
+        const from = startAt ?? 0;
+        return { issues: Array.from({ length: Math.min(max ?? 50, 250 - from) }, (_, i) => issue(from + i + 1)), total: 250 };
+      },
+    } } as unknown as JiraAccess;
+    let clock = 0;
+    const d = ticketListJiraDeps({ getJira: async () => access, workspaceFolder: () => undefined, now: () => (clock += 40), onDiag: (_l, message, details) => { logs.push([message, details]); } });
+    const reported: unknown[] = [];
+    await d.search('project = PROJ', 300, [], progress => reported.push(progress));
+    expect(reported).toEqual([
+      { page: 1, pages: 3, read: 100, total: 250 },
+      { page: 2, pages: 3, read: 200, total: 250 },
+      { page: 3, pages: 3, read: 250, total: 250 },
+    ]);
+    const timed = logs.filter(([message]) => message.includes('read a page of tickets'));
+    expect(timed.map(([, details]) => details)).toEqual([{ page: 1, rows: 100, ms: 40 }, { page: 2, rows: 100, ms: 40 }, { page: 3, rows: 50, ms: 40 }]);
+    const few: unknown[] = [];
+    const small = deps({ searchJql: async () => ({ issues: [issue(1)], total: 1 }) } as never);
+    await small.search('project = PROJ', 300, [], progress => few.push(progress));
+    expect(few).toEqual([]);
+  });
+
+  it('asks Jira only for the fields the board shows, plus the extra columns', async () => {
+    const asked: unknown[][] = [];
+    const d = deps({
+      getFields: async () => [],
+      searchJql: async (...args: unknown[]) => { asked.push(args); return { issues: [issue(1)], total: 1 }; },
+    } as never);
+    await d.search('project = PROJ', 50, ['customfield_1']);
+    const [, , , extra, , only] = asked[0] as [string, number, number, string[], unknown, string[]];
+    expect(extra).toEqual(['customfield_1']);
+    expect([...only].sort()).toEqual(['assignee', 'issuetype', 'parent', 'priority', 'status', 'summary', 'updated']);
+  });
+
   it('words a failed search as status and short reason, without Jira\'s response body', async () => {
     const d = deps({ searchJql: async () => { throw Object.assign(new Error('<html>secret</html>'), { status: 400 }); } } as never);
     await expect(d.search('nonsense', 10, [])).rejects.toThrow(/^Jira answered HTTP 400/);
@@ -232,7 +269,7 @@ describe('extra columns', () => {
       },
     } as never, true, { cleanupFields: ['fixVersions', 'customfield_1'] });
     const { rows } = await d.search('project = PROJ', 300, ['fixVersions', 'customfield_1']);
-    expect(requested[0]).toEqual(['updated', 'parent', 'fixVersions', 'customfield_1']);
+    expect(requested[0]).toEqual(['fixVersions', 'customfield_1']);
     expect(rows[0].extra).toEqual({ fixVersions: '3.2, 3.3', customfield_1: '' });
   });
 });

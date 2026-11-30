@@ -774,8 +774,9 @@ export class TicketService {
     }
   }
 
-  async searchTicketsRaw(jql: string, maxResults = 50, extraFields: string[] = [], startAt?: number, pageToken?: string): Promise<JiraSearchResult> {
-    // The token argument is added only when there is one, so every existing call keeps its exact shape.
+  async searchTicketsRaw(jql: string, maxResults = 50, extraFields: string[] = [], startAt?: number, pageToken?: string, onlyFields?: string[]): Promise<JiraSearchResult> {
+    // The token and field arguments are added only when there is one, so every existing call keeps its exact shape.
+    if (onlyFields !== undefined) return this.client.searchJql(jql, maxResults, startAt, extraFields, pageToken, onlyFields);
     return pageToken === undefined
       ? this.client.searchJql(jql, maxResults, startAt, extraFields)
       : this.client.searchJql(jql, maxResults, startAt, extraFields, pageToken);
