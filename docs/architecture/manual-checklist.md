@@ -19,7 +19,7 @@ Preparation: a test project with a few open bugs in two fix versions, one of the
 
 - [ ] "show the open bugs in PROJ" opens the ticket list in an editor tab; the chat only says it opened.
 - [ ] "show my team's open bugs in sprint <name>" opens the list on the narrowed query, shown under the title.
-- [ ] A list of more than 50 tickets shows 50 a page; the selection holds across pages; the `searchFields` column is there.
+- [ ] A list of more than 50 tickets shows 50 a page; nothing starts selected, Select all takes the page in view, and a page change clears the ticks; the `searchFields` column is there.
 - [ ] A field change with **Add value** on labels keeps the other labels on every ticket.
 - [ ] Apply on rows of several pages: one click writes every selected ticket, the button names the count ("Move 12 tickets to Done"), and no preview dialog or VS Code confirmation appears.
 - [ ] Change a listed ticket in Jira, close and reopen the board (or restart VS Code): the board says it is out of date and allows only paging; **Refresh** shows the change and keeps the selection.
