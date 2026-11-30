@@ -14,11 +14,13 @@ import { sameUpdatedTime } from '../../utils/updatedTime';
 // change (a move to a status, or a field value) that is applied to the selected tickets after a
 // preview. The agent may open it with a proposed change; it never gets the rows. The rows are
 // shown a page at a time, and a board whose tickets changed in Jira says so and offers only
-// Refresh, so nothing is applied to tickets the developer has not seen as they are now.
+// Refresh, so nothing is applied to tickets the developer has not seen as they are now. Nothing
+// starts selected, only tickets on the page in view can be ticked, and every page change, Apply and
+// restart empties the selection: what is ticked is exactly what Apply writes.
 //
 // A cleanup is the same board loaded from a rule in `.jira-templates.json`: the rule's tickets
 // with their open subtasks beneath them, each moving to the rule's target status. Only parents are
-// selected, their subtasks move first, and a cleanup applies the page in view.
+// selected and their subtasks move first.
 
 export const TICKET_LIST_KIND = 'ticket-list';
 
@@ -103,8 +105,10 @@ export interface CleanupInfo {
   warnings: string[];
 }
 
-/** Which rows are selected: all but some, or only some, so "all selected" holds before the rows are known. */
-export type Selection = { mode: 'all'; except: string[] } | { mode: 'only'; keys: string[] };
+/** The tickets ticked on the page in view. Never more than that page: every page change, Apply and restart empties it. */
+export interface Selection {
+  keys: string[];
+}
 
 export type SortColumn = 'key' | 'summary' | 'status' | 'issueType' | 'assignee' | 'priority' | `extra:${string}`;
 
@@ -195,8 +199,6 @@ export interface TicketListView {
   rows: ViewRow[];
   /** A cleanup board's rule, target and resolution choice. */
   cleanup: (CleanupInfo & { resolution: string | null }) | null;
-  /** Apply on this board writes only the selected tickets of the page in view. */
-  pageOnly: boolean;
   /** The extra columns shown after the fixed ones. */
   columns: ExtraColumn[];
   totalRows: number;
@@ -252,12 +254,7 @@ export function asChange(value: unknown): ListChange | undefined {
 }
 
 export function isSelected(selection: Selection, key: string): boolean {
-  return selection.mode === 'all' ? !selection.except.includes(key) : selection.keys.includes(key);
-}
-
-/** A cleanup board: loaded from a rule, or opened with a proposed move. */
-function isCleanup(session: ListSession): boolean {
-  return session.recipe.source.type === 'rule' || session.working.columns === 'cleanup';
+  return selection.keys.includes(key);
 }
 
 function selectable(row: TicketRow): boolean {
@@ -302,10 +299,9 @@ function pageRows(session: ListSession): TicketRow[] {
   return rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 }
 
-/** The tickets an Apply writes: every selected one, or on a cleanup only those of the page in view. */
+/** The tickets an Apply writes: the selected ones of the page in view, whatever else a stored selection names. */
 function selectedRows(session: ListSession): TicketRow[] {
-  const rows = isCleanup(session) ? pageRows(session) : session.derived.data.rows;
-  return rows.filter(row => selectable(row) && isSelected(session.working.selection, row.key));
+  return pageRows(session).filter(row => selectable(row) && isSelected(session.working.selection, row.key));
 }
 
 /** Every ticket on the board, subtasks included, for noticing what changed in Jira. */
@@ -463,7 +459,7 @@ interface PlannedTarget {
 
 export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketListWorking, TicketListAction, TicketListView, TicketListDeps> = {
   kind: TICKET_LIST_KIND,
-  formatVersion: 2,
+  formatVersion: 3,
   // The state is a query and a selection, read again from Jira: a list opened anew starts clean.
   freshOnOpen: true,
   title: recipe => sourceTitle(recipe.source),
@@ -504,10 +500,9 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     return source.type === 'filter' ? `Filter "${source.name}"` : `JQL: ${source.jql}`;
   },
 
-  // With a proposed change every matching row starts selected; without one, none.
-  // A cleanup starts with every ticket selected, like a proposed change.
+  // Nothing starts selected: a write needs a tick on a ticket the developer sees.
   initialWorking: recipe => ({
-    selection: recipe.proposed || recipe.source.type === 'rule' ? { mode: 'all', except: [] } : { mode: 'only', keys: [] },
+    selection: { keys: [] },
     page: 0,
     outOfDate: null,
     resolution: null,
@@ -531,11 +526,11 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     return ticketListKind.validate({ ...input, ...(proposed ? { change: proposed } : {}) }, deps);
   },
 
-  // Asked for again with a new proposed change: the change replaces the old one and all rows are selected.
+  // Asked for again with a new proposed change: the change replaces the old one and nothing is selected.
   // A saved filter asked for again whose query changed in Jira marks the list out of date, so Refresh reads it with the new query.
   reopen: (session, recipe) => {
     const working = recipe.proposed && recipe.source.type !== 'rule'
-      ? { ...session.working, selection: { mode: 'all', except: [] } as Selection, change: recipe.proposed, proposed: true, results: {}, columns: columnSetFor(recipe.proposed) }
+      ? { ...session.working, selection: { keys: [] }, change: recipe.proposed, proposed: true, results: {}, columns: columnSetFor(recipe.proposed) }
       : session.working;
     if (recipe.source.type !== 'filter' || recipe.source.jql === listedJql(session)) return working;
     return { ...working, outOfDate: { ...(working.outOfDate ?? { changed: [], gone: [], added: 0 }), queryChanged: true } };
@@ -564,7 +559,8 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
   },
 
   // By itself the check only says that the list is out of date and keeps the rows on show; on
-  // Refresh the fresh rows replace them, and the selection and the recorded results keep every
+  // Refresh the fresh rows replace them. The selection keeps the tickets still on the page in view
+  // (the page moves to the last one when the list shrank) and the recorded results keep every
   // ticket still in the list.
   reconcile: (session, fresh, mode: CheckMode) => {
     const differs = differences(session.derived.data.rows, fresh.data.rows, session.working.results);
@@ -575,16 +571,13 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
         ? { derived: session.derived, working: { ...session.working, outOfDate: found } }
         : { derived: fresh, working: { ...session.working, outOfDate: null } };
     }
-    const now = new Set(fresh.data.rows.map(row => row.key));
     const listed = new Set(allTickets(fresh.data.rows).map(row => row.key));
-    const selection: Selection = session.working.selection.mode === 'all'
-      ? { mode: 'all', except: session.working.selection.except.filter(k => now.has(k)) }
-      : { mode: 'only', keys: session.working.selection.keys.filter(k => now.has(k)) };
     const results = Object.fromEntries(Object.entries(session.working.results).filter(([key]) => listed.has(key)));
-    return {
-      derived: fresh,
-      working: { ...session.working, selection, outOfDate: null, results, page: clampPage(session.working.page, fresh.data.rows.length) },
-    };
+    const page = clampPage(session.working.page, fresh.data.rows.length);
+    const refreshed = { ...session, derived: fresh, working: { ...session.working, page } };
+    const onPage = new Set(pageRows(refreshed).filter(selectable).map(row => row.key));
+    const selection: Selection = { keys: session.working.selection.keys.filter(k => onPage.has(k)) };
+    return { derived: fresh, working: { ...session.working, selection, outOfDate: null, results, page } };
   },
 
   reduce: (session, action) => {
@@ -593,7 +586,9 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     const parentOf = new Map(session.derived.data.rows.flatMap(r => (r.subtasks ?? []).map(sub => [sub.key, r.key] as const)));
     if (action?.type === 'page') {
       if (typeof action.page !== 'number' || !Number.isFinite(action.page)) return { ok: false, reason: 'Unknown page.' };
-      return { ok: true, working: { ...working, page: clampPage(action.page, session.derived.data.rows.length) } };
+      const page = clampPage(action.page, session.derived.data.rows.length);
+      // The ticks belong to the page they were made on.
+      return { ok: true, working: { ...working, page, selection: page === clampPage(working.page, session.derived.data.rows.length) ? working.selection : { keys: [] } } };
     }
     if (working.outOfDate) return { ok: false, reason: OUT_OF_DATE };
     switch (action?.type) {
@@ -604,13 +599,12 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
         if (action.on === true && target.blocked) return { ok: false, reason: `${target.key} cannot be moved: ${target.blocked}.` };
         const key = action.key;
         const on = action.on === true;
-        const selection: Selection = working.selection.mode === 'all'
-          ? { mode: 'all', except: on ? working.selection.except.filter(k => k !== key) : [...new Set([...working.selection.except, key])] }
-          : { mode: 'only', keys: on ? [...new Set([...working.selection.keys, key])] : working.selection.keys.filter(k => k !== key) };
-        return { ok: true, working: { ...working, selection } };
+        if (on && !pageRows(session).some(row => row.key === key)) return { ok: false, reason: `${key} is not on the page in view: tickets can only be selected on the page you see.` };
+        const keys = on ? [...new Set([...working.selection.keys, key])] : working.selection.keys.filter(k => k !== key);
+        return { ok: true, working: { ...working, selection: { keys } } };
       }
-      case 'select-all': return { ok: true, working: { ...working, selection: { mode: 'all', except: [] } } };
-      case 'select-none': return { ok: true, working: { ...working, selection: { mode: 'only', keys: [] } } };
+      case 'select-all': return { ok: true, working: { ...working, selection: { keys: pageRows(session).filter(selectable).map(row => row.key) } } };
+      case 'select-none': return { ok: true, working: { ...working, selection: { keys: [] } } };
       case 'resolution': {
         const info = session.derived.data.cleanup;
         if (!info?.needsResolution) return { ok: false, reason: 'This board does not ask for a resolution.' };
@@ -627,7 +621,7 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
       }
       case 'sort': {
         if (!isSortColumn(session, action.column)) return { ok: false, reason: 'Unknown column.' };
-        return { ok: true, working: { ...working, sort: nextSort(activeSort(session), action.column), page: 0 } };
+        return { ok: true, working: { ...working, sort: nextSort(activeSort(session), action.column), page: 0, selection: { keys: [] } } };
       }
       default: return { ok: false, reason: 'Unknown action.' };
     }
@@ -640,7 +634,7 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     const { change } = session.working;
     if (!change) return { ok: false, reason: 'Choose a change first: a status to move to, or a field and a value.' };
     const rows = selectedRows(session);
-    if (rows.length === 0) return { ok: false, reason: isCleanup(session) ? 'Select at least one ticket on this page.' : 'Select at least one ticket.' };
+    if (rows.length === 0) return { ok: false, reason: 'Select at least one ticket on this page.' };
     return {
       ok: true,
       plan: {
@@ -661,7 +655,7 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
     let finished = 0;
     /**
      * Saves what is finished before the next write. A written ticket leaves the selection, so a
-     * board restored after an interruption plans only the rest.
+     * board brought back after an interruption plans only the rest.
      */
     const report = async () => {
       finished++;
@@ -671,9 +665,7 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
       await progress({
         working: {
           ...session.working, proposed: false, results: { ...results },
-          selection: selection.mode === 'all'
-            ? { mode: 'all', except: [...new Set([...selection.except, ...written])] }
-            : { mode: 'only', keys: selection.keys.filter(k => !written.includes(k)) },
+          selection: { keys: selection.keys.filter(k => !written.includes(k)) },
         },
         done: finished, total,
       });
@@ -761,11 +753,11 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
         return { target: t.key, outcome, ...(reason !== undefined ? { reason } : {}) };
       }),
       derived,
-      // A cleanup's query no longer lists the tickets it moved, so the next ones move up onto the page in
-      // view: the selection stays (rows that left are simply gone) and the developer applies again there.
+      // Nothing stays selected: a cleanup's next tickets move up onto the page in view unticked, and the
+      // developer ticks the ones to write next.
       working: {
         ...session.working,
-        selection: session.recipe.source.type === 'rule' ? session.working.selection : { mode: 'only', keys: [] },
+        selection: { keys: [] },
         proposed: false, results, outOfDate,
       },
     };
@@ -807,9 +799,8 @@ export const ticketListKind: BoardKind<TicketListRecipe, TicketListData, TicketL
       queryUnread: data.queryUnread === true, truncated: data.truncated, rows: view,
       columns: data.columns?.[working.columns] ?? [],
       cleanup: data.cleanup ? { ...data.cleanup, resolution: working.resolution } : null,
-      pageOnly: isCleanup(session),
       totalRows: rows.length, page, pageCount: pageCount(rows.length), outOfDate: working.outOfDate,
-      selectedCount: data.rows.filter(r => selectable(r) && isSelected(working.selection, r.key)).length,
+      selectedCount: selectedRows(session).length,
       change: working.change, proposed: working.proposed, sort: activeSort(session),
       ownActionLine: true, applyButton: applyButton(session),
     };

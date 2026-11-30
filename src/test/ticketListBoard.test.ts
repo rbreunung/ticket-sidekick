@@ -110,9 +110,9 @@ describe('asking for a ticket list', () => {
     expect(ticketListKind.sourceKey(session.recipe)).toBe('filter:42');
   });
 
-  it('opens with a proposed change filled in and every row selected', async () => {
+  it('opens with a proposed change filled in and no row selected', async () => {
     const view = ticketListKind.view(await open(fake(), { jql: 'project = PROJ', change: { type: 'transition', status: 'Closed' } }));
-    expect(view).toMatchObject({ selectedCount: 3, proposed: true, change: { type: 'transition', status: 'Closed' } });
+    expect(view).toMatchObject({ selectedCount: 0, proposed: true, change: { type: 'transition', status: 'Closed' } });
   });
 
   it('says why it cannot open', async () => {
@@ -217,7 +217,7 @@ describe('previewing a change', () => {
   it('refuses without a change or without a selection', async () => {
     const s = await open(fake());
     expect(ticketListKind.plan!(act(s, { type: 'select-all' }), { type: 'apply' })).toMatchObject({ ok: false, reason: expect.stringContaining('Choose a change') });
-    expect(ticketListKind.plan!(act(s, { type: 'change', change: { type: 'transition', status: 'Done' } }), { type: 'apply' })).toMatchObject({ ok: false, reason: 'Select at least one ticket.' });
+    expect(ticketListKind.plan!(act(s, { type: 'change', change: { type: 'transition', status: 'Done' } }), { type: 'apply' })).toMatchObject({ ok: false, reason: 'Select at least one ticket on this page.' });
   });
 });
 
@@ -474,14 +474,14 @@ describe('paging', () => {
     expect(ticketListKind.view(act(s, { type: 'page', page: 9 })).page).toBe(2);
   });
 
-  it('keeps the selection across pages and plans every selected ticket, named in the confirmation', async () => {
+  it('plans the selected tickets of the page in view, named in the confirmation', async () => {
     let s = await open(many());
-    s = act(act(s, { type: 'select-all' }), { type: 'select', key: 'PROJ-60', on: false });
-    s = act(act(s, { type: 'page', page: 2 }), { type: 'change', change: { type: 'transition', status: 'Done' } });
-    expect(ticketListKind.view(s).selectedCount).toBe(119);
+    s = act(act(s, { type: 'select-all' }), { type: 'select', key: 'PROJ-10', on: false });
+    s = act(s, { type: 'change', change: { type: 'transition', status: 'Done' } });
+    expect(ticketListKind.view(s).selectedCount).toBe(49);
     const planned = ticketListKind.plan!(s, { type: 'apply' });
-    expect(planned).toMatchObject({ ok: true, plan: { title: 'Move 119 ticket(s) to Done', risky: false } });
-    expect((planned as { plan: { lines: unknown[] } }).plan.lines).toHaveLength(119);
+    expect(planned).toMatchObject({ ok: true, plan: { title: 'Move 49 ticket(s) to Done', risky: false } });
+    expect((planned as { plan: { lines: unknown[] } }).plan.lines).toHaveLength(49);
   });
 });
 
@@ -505,12 +505,12 @@ describe('changing single values of a list field', () => {
 });
 
 describe('asking for the same list again', () => {
-  it('lays a newly proposed change over the session and selects every row', async () => {
+  it('lays a newly proposed change over the session and selects nothing', async () => {
     const deps = fake();
     const s = act(await open(deps), { type: 'select', key: 'PROJ-1', on: true });
     const again = await ticketListKind.validate({ jql: 'project = PROJ', change: { type: 'field', field: 'labels', value: 'x' } }, deps);
     const working = ticketListKind.reopen!(s, (again as { recipe: TicketListRecipe }).recipe);
-    expect(working).toMatchObject({ proposed: true, change: { type: 'field', field: 'labels', value: 'x' }, selection: { mode: 'all', except: [] } });
+    expect(working).toMatchObject({ proposed: true, change: { type: 'field', field: 'labels', value: 'x' }, selection: { keys: [] } });
   });
 
   it('changes nothing when no change is proposed', async () => {
@@ -618,7 +618,7 @@ describe('a stored ticket list of an older format', () => {
       const store = new SessionStore(dir);
       const session = await open(deps);
       const id = sessionIdFor('ticket-list', ticketListKind.sourceKey(session.recipe));
-      await store.save({ ...session, id, formatVersion: ticketListKind.formatVersion - 1, working: { selected: ['PROJ-1'] } as never });
+      await store.save({ ...session, id, formatVersion: ticketListKind.formatVersion - 1, working: { selection: { mode: 'all', except: [] }, page: 0 } as never });
       const manager = new SessionManager({
         store, kinds: [registerKind(ticketListKind, () => deps)], now: () => 1000, confirm: async () => true, saveFile: async () => true,
       });
@@ -763,5 +763,131 @@ describe('the check before writing as a setting of the board', () => {
     expect(await ticketListKind.preferences!.write('somethingElse', true, deps)).toEqual(expect.any(String));
     expect(await ticketListKind.preferences!.write('checkBeforeWrite', 'no', deps)).toEqual(expect.any(String));
     expect(deps.check).toBe(true);
+  });
+});
+
+describe('selection on the page in view', () => {
+  const many = (n = 120) => fake(Array.from({ length: n }, (_, i) => row(i + 1)));
+  const ticked = (s: ListSession) => ticketListKind.view(s).rows.filter(r => r.selected).map(r => r.key);
+  const toDone = { type: 'transition', status: 'Done' } as const;
+
+  it('selects the 50 tickets of the page in view with Select all, and counts only those', async () => {
+    let s = act(await open(many()), { type: 'change', change: toDone });
+    expect(ticketListKind.view(s)).toMatchObject({ selectedCount: 0, totalRows: 120, applyButton: { enabled: false } });
+    s = act(s, { type: 'select-all' });
+    const view = ticketListKind.view(s);
+    expect(view).toMatchObject({ selectedCount: 50, totalRows: 120, applyButton: { label: 'Move 50 tickets to Done', enabled: true } });
+    expect(ticked(s)).toHaveLength(50);
+  });
+
+  it('clears the ticks when the page changes, and they do not come back on the way back', async () => {
+    let s = await open(many());
+    for (const n of [1, 2, 3]) s = act(s, { type: 'select', key: `PROJ-${n}`, on: true });
+    expect(ticketListKind.view(s).selectedCount).toBe(3);
+    s = act(s, { type: 'page', page: 1 });
+    expect(ticketListKind.view(s)).toMatchObject({ page: 1, selectedCount: 0 });
+    s = act(s, { type: 'page', page: 0 });
+    expect(ticketListKind.view(s)).toMatchObject({ page: 0, selectedCount: 0 });
+  });
+
+  it('clears the ticks when the list is sorted, on the first page too', async () => {
+    let s = act(await open(many()), { type: 'page', page: 1 });
+    s = act(s, { type: 'select', key: 'PROJ-60', on: true });
+    s = act(s, { type: 'sort', column: 'key' });
+    expect(ticketListKind.view(s)).toMatchObject({ page: 0, selectedCount: 0 });
+    s = act(s, { type: 'select', key: ticketListKind.view(s).rows[0].key, on: true });
+    expect(ticketListKind.view(s).selectedCount).toBe(1);
+    s = act(s, { type: 'sort', column: 'key' });
+    expect(ticketListKind.view(s).selectedCount).toBe(0);
+  });
+
+  it('keeps the ticks when the page asked for is the page already in view', async () => {
+    let s = act(await open(many()), { type: 'page', page: 9 });
+    expect(ticketListKind.view(s).page).toBe(2);
+    s = act(s, { type: 'select', key: 'PROJ-101', on: true });
+    s = act(s, { type: 'page', page: 9 });
+    expect(ticketListKind.view(s)).toMatchObject({ page: 2, selectedCount: 1 });
+  });
+
+  it('refuses to tick a ticket that is not on the page in view', async () => {
+    const s = await open(many());
+    expect(ticketListKind.reduce(s, { type: 'select', key: 'PROJ-60', on: true })).toMatchObject({ ok: false, reason: expect.stringContaining('page') });
+  });
+
+  it('does not tick a blocked ticket with Select all, and still refuses it', async () => {
+    const blocked = { ...row(2), blocked: 'no path to Done' };
+    let s = await open(fake([row(1), blocked, row(3)]));
+    s = act(s, { type: 'select-all' });
+    expect(ticked(s)).toEqual(['PROJ-1', 'PROJ-3']);
+    expect(ticketListKind.reduce(s, { type: 'select', key: 'PROJ-2', on: true })).toMatchObject({ ok: false });
+  });
+
+  it('never plans or counts a stored selection that names tickets off the page in view', async () => {
+    let s = act(await open(many()), { type: 'change', change: toDone });
+    s = { ...s, working: { ...s.working, selection: { keys: ['PROJ-60', 'PROJ-3'] } } };
+    const view = ticketListKind.view(s);
+    expect(view).toMatchObject({ selectedCount: 1, applyButton: { label: 'Move 1 ticket to Done' } });
+    const planned = ticketListKind.plan!(s, { type: 'apply' });
+    expect(planned.ok && planned.plan.lines.map(l => l.target)).toEqual(['PROJ-3']);
+  });
+
+  it('writes only the page in view on a plain list, and leaves the other pages alone', async () => {
+    const deps = many();
+    let s = act(await open(deps), { type: 'select-all' });
+    s = act(s, { type: 'change', change: { type: 'field', field: 'labels', value: 'x', operation: 'add' } });
+    const { plan, session } = await apply(s, deps);
+    expect(plan.lines).toHaveLength(50);
+    expect(deps.fields).toHaveLength(50);
+    expect(deps.fields.some(f => /PROJ-(5[1-9]|[6-9]\d|1\d\d)\./.test(f))).toBe(false);
+    expect(ticketListKind.view(session).selectedCount).toBe(0);
+  });
+
+  it('opens a proposed status move and a proposed field change with the change filled in and nothing selected', async () => {
+    for (const change of [toDone, { type: 'field', field: 'labels', value: 'x' }]) {
+      const view = ticketListKind.view(await open(fake(), { jql: 'project = PROJ', change }));
+      expect(view).toMatchObject({ proposed: true, selectedCount: 0, applyButton: { enabled: false } });
+      expect(view.change).toMatchObject(change);
+    }
+  });
+
+  it('clears the selection when the same list is asked for again with a new proposed change', async () => {
+    const deps = fake();
+    const s = act(await open(deps), { type: 'select', key: 'PROJ-1', on: true });
+    const again = await ticketListKind.validate({ jql: 'project = PROJ', change: { type: 'field', field: 'labels', value: 'x' } }, deps);
+    const working = ticketListKind.reopen!(s, (again as { recipe: TicketListRecipe }).recipe);
+    expect(ticketListKind.view({ ...s, working }).selectedCount).toBe(0);
+  });
+
+  it('keeps the ticks of tickets still on the page after Refresh and drops the ticks of tickets that left', async () => {
+    const deps = fake([row(1), row(2), row(3), row(4), row(5)]);
+    let s = act(await open(deps), { type: 'select-all' });
+    deps.jira.delete('PROJ-3');
+    const fresh = await ticketListKind.read(s.recipe, deps);
+    const background = ticketListKind.reconcile(s, fresh, 'background');
+    expect(background.working.selection).toEqual(s.working.selection);
+    const refreshed = ticketListKind.reconcile(s, fresh, 'refresh');
+    s = { ...s, derived: refreshed.derived, working: refreshed.working };
+    expect(ticked(s)).toEqual(['PROJ-1', 'PROJ-2', 'PROJ-4', 'PROJ-5']);
+  });
+
+  it('keeps the ticks of tickets now shown when a shrinking list moves the board to the last page', async () => {
+    const deps = many();
+    let s = act(await open(deps), { type: 'page', page: 2 });
+    s = act(act(s, { type: 'select', key: 'PROJ-105', on: true }), { type: 'select', key: 'PROJ-115', on: true });
+    for (let n = 1; n <= 60; n++) deps.jira.delete(`PROJ-${n}`);
+    const refreshed = ticketListKind.reconcile(s, await ticketListKind.read(s.recipe, deps), 'refresh');
+    s = { ...s, derived: refreshed.derived, working: refreshed.working };
+    expect(ticketListKind.view(s)).toMatchObject({ page: 1, totalRows: 60 });
+    expect(ticked(s)).toEqual(['PROJ-115']);
+  });
+
+  it('keeps ticks by the sorted page on Refresh, not by the original row order', async () => {
+    const deps = many();
+    let s = act(act(await open(deps), { type: 'sort', column: 'key' }), { type: 'sort', column: 'key' });
+    const first = ticketListKind.view(s).rows[0].key;
+    s = act(s, { type: 'select', key: first, on: true });
+    const refreshed = ticketListKind.reconcile(s, await ticketListKind.read(s.recipe, deps), 'refresh');
+    s = { ...s, derived: refreshed.derived, working: refreshed.working };
+    expect(ticked(s)).toEqual([first]);
   });
 });
