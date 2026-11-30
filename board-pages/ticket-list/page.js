@@ -24,6 +24,11 @@ function describe(change) {
   return `Set ${change.field} to "${change.value}".`;
 }
 
+/** How many tickets are selected. Ticks are only ever on the page in view, so a list of several pages says so. */
+function selectedText(view) {
+  return `${view.selectedCount} selected${view.pageCount > 1 ? ' on this page' : ''}`;
+}
+
 function input(id, label, value, onInput, size = 18) {
   return h('label', {}, label, h('input', { id, type: 'text', value, size, onInput: e => onInput(e.target.value) }));
 }
@@ -43,7 +48,7 @@ function actionLine(view, board, locked, busy, state) {
     h('label', { title: 'When this is off, Apply writes without reading each ticket first, so a change someone else made is overwritten without notice.' },
       h('input', { type: 'checkbox', id: 'check-before-write', checked: check, disabled: busy, onChange: e => board.setPreference('checkBeforeWrite', e.target.checked) }),
       ' Check each ticket before writing'),
-    h('span', { id: 'selected-count', class: 'muted bar-end', role: 'status' }, `${view.selectedCount} selected`),
+    h('span', { id: 'selected-count', class: 'muted bar-end', role: 'status' }, selectedText(view)),
   ];
 }
 
@@ -167,8 +172,8 @@ function render(view, board, busy, state) {
     outOfDateBanner(view),
     view.truncated ? h('p', { class: 'banner' }, `More tickets match than are listed; showing the first ${view.totalRows}. Narrow the query to see the rest.`) : null,
     view.cleanup ? cleanupPanel(view, board, locked, busy, state) : changeForm(view, board, locked, busy, state),
-    view.pageOnly && !view.cleanup ? h('p', { class: 'muted' }, 'This board moves tickets a page at a time: Apply writes the selected tickets of the page in view.') : null,
-    h('h2', {}, `${view.totalRows} ticket(s), ${view.selectedCount} selected`),
+    h('p', { class: 'muted' }, 'This board moves tickets a page at a time: Apply writes the selected tickets of the page in view.'),
+    h('h2', {}, `${view.totalRows} ticket(s), ${selectedText(view)}`),
     h('div', { class: 'bar' },
       h('vscode-button', { id: 'select-all', secondary: true, disabled: locked || view.totalRows === 0, onClick: () => board.act({ type: 'select-all' }) }, 'Select all'),
       h('vscode-button', { id: 'select-none', secondary: true, disabled: locked || view.selectedCount === 0, onClick: () => board.act({ type: 'select-none' }) }, 'Select none')),

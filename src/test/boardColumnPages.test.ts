@@ -82,7 +82,7 @@ describe('the ticket list page', () => {
     key, url: null, summary: `Ticket ${key}`, status: 'Open', issueType: 'Bug', assignee: 'Ada', priority: 'High', selected: false, extra: { customfield_1: extra },
   });
   const view = (sort: unknown = null) => ({
-    title: 'Tickets', jql: 'project = PROJ', jiraUrl: null, queryUnread: false, truncated: false, rows: [row('PROJ-1', HOSTILE), row('PROJ-2', '')], cleanup: null, pageOnly: false,
+    title: 'Tickets', jql: 'project = PROJ', jiraUrl: null, queryUnread: false, truncated: false, rows: [row('PROJ-1', HOSTILE), row('PROJ-2', '')], cleanup: null,
     columns: [{ id: 'customfield_1', name: 'Squad' }], totalRows: 2, page: 0, pageCount: 1, selectedCount: 0, outOfDate: null, change: null, proposed: false, sort,
     statuses: [], resolutions: [], fieldOperations: ['set', 'add', 'remove'],
     ownActionLine: true, applyButton: { label: 'Apply', enabled: false },
@@ -108,7 +108,7 @@ describe('the ticket list page', () => {
 
 describe('the ticket list action line', () => {
   const view = (over: Record<string, unknown> = {}) => ({
-    title: 'Tickets', jql: 'project = PROJ', jiraUrl: null, queryUnread: false, truncated: false, rows: [], cleanup: null, pageOnly: false,
+    title: 'Tickets', jql: 'project = PROJ', jiraUrl: null, queryUnread: false, truncated: false, rows: [], cleanup: null,
     columns: [], totalRows: 0, page: 0, pageCount: 1, selectedCount: 2, outOfDate: null, change: { type: 'transition', status: 'Done' }, proposed: false, sort: null,
     ownActionLine: true, applyButton: { label: 'Move 2 tickets to Done', enabled: true }, ...over,
   });
@@ -123,6 +123,28 @@ describe('the ticket list action line', () => {
     expect(countOf('refresh')).toBe(1);
     expect(byId('discard')).toBeNull();
     expect(must('selected-count').textContent).toBe('2 selected');
+  });
+
+  it('says the count is for this page when the list has more than one page, in the action line and in the heading', async () => {
+    await load('ticket-list', '../../board-pages/ticket-list/page.js', view({ totalRows: 134, pageCount: 3, selectedCount: 50 }), { state: preferences });
+    expect(must('selected-count').textContent).toBe('50 selected on this page');
+    const heading = page.document.body.elements().find(el => el.tagName === 'h2' && el.textContent.includes('ticket(s)'));
+    expect(heading?.textContent).toBe('134 ticket(s), 50 selected on this page');
+  });
+
+  it('keeps the plain count for a list of one page', async () => {
+    await load('ticket-list', '../../board-pages/ticket-list/page.js', view({ totalRows: 2, pageCount: 1, selectedCount: 2 }), { state: preferences });
+    const heading = page.document.body.elements().find(el => el.tagName === 'h2' && el.textContent.includes('ticket(s)'));
+    expect(heading?.textContent).toBe('2 ticket(s), 2 selected');
+  });
+
+  it('tells every list, the cleanup board included, that Apply writes the page in view', async () => {
+    const note = 'This board moves tickets a page at a time: Apply writes the selected tickets of the page in view.';
+    const cleanup = { rule: 'Close released bugs', targetState: 'Done', needsResolution: false, resolutions: [], warnings: [], resolution: null };
+    for (const over of [{}, { proposed: true }, { cleanup, change: null }]) {
+      await load('ticket-list', '../../board-pages/ticket-list/page.js', view(over), { state: preferences });
+      expect(page.root.textContent).toContain(note);
+    }
   });
 
   it('applies on one click: the extension plans, then writes, and no dialog opens', async () => {
@@ -169,7 +191,7 @@ describe('the ticket list action line', () => {
 
   it('draws the cleanup board the same way, with the resolution picker on the same line', async () => {
     const cleanup = { rule: 'Close released bugs', targetState: 'Done', needsResolution: true, resolutions: ['Fixed'], warnings: [], resolution: null };
-    await load('ticket-list', '../../board-pages/ticket-list/page.js', view({ cleanup, pageOnly: true, change: null }), { state: preferences });
+    await load('ticket-list', '../../board-pages/ticket-list/page.js', view({ cleanup, change: null }), { state: preferences });
     const apply = must('apply-changes');
     expect(must('cleanup-resolution').parent?.parent === apply.parent || must('cleanup-resolution').parent === apply.parent).toBe(true);
     expect(countOf('apply-changes')).toBe(1);
