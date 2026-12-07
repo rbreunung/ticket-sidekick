@@ -68,7 +68,7 @@ async function open(deps: Fake, input: unknown = { cleanupRule: 'Close released 
   const validated = await ticketListKind.validate(input, deps);
   if (!validated.ok) throw new Error(validated.reason);
   return {
-    id: 'c'.repeat(24), kind: 'ticket-list', formatVersion: 2, revision: 1, createdAt: 0, lastUsedAt: 0, recipe: validated.recipe,
+    id: 'c'.repeat(24), kind: 'ticket-list', formatVersion: 3, revision: 1, createdAt: 0, lastUsedAt: 0, recipe: validated.recipe,
     derived: await ticketListKind.read(validated.recipe, deps), working: ticketListKind.initialWorking(validated.recipe),
   };
 }
@@ -84,6 +84,10 @@ async function apply(session: ListSession, deps: Fake) {
   if (!planned.ok) throw new Error(planned.reason);
   const applied = await ticketListKind.apply!(session, planned.plan, deps);
   return { plan: planned.plan, applied, session: { ...session, derived: applied.derived, working: applied.working } as ListSession };
+}
+
+async function openSelected(deps: Fake, input?: unknown): Promise<ListSession> {
+  return act(await open(deps, input), { type: 'select-all' });
 }
 
 describe('the query a cleanup rule runs', () => {
@@ -117,14 +121,14 @@ describe('the query a cleanup rule runs', () => {
 });
 
 describe('opening a cleanup', () => {
-  it('loads the rule\'s tickets, every one selected, moving to the rule\'s target', async () => {
+  it('loads the rule\'s tickets with none selected, moving to the rule\'s target', async () => {
     const deps = fake();
     const s = await open(deps);
     const view = ticketListKind.view(s);
     expect(view.title).toBe('Cleanup: Close released bugs');
     expect(view.jql).toContain('fixVersion in releasedVersions()');
-    expect(view.rows.map(r => `${r.key} → ${r.target} ${r.selected}`)).toEqual(['PROJ-1 → Done true', 'PROJ-2 → Done true']);
-    expect(view.pageOnly).toBe(true);
+    expect(view.rows.map(r => `${r.key} → ${r.target} ${r.selected}`)).toEqual(['PROJ-1 → Done false', 'PROJ-2 → Done false']);
+    expect(view).toMatchObject({ selectedCount: 0, applyButton: { enabled: false } });
     expect(view.cleanup).toMatchObject({ rule: 'Close released bugs', targetState: 'Done', scope: 'released versions' });
     expect(ticketListKind.sourceKey(s.recipe)).toBe('rule:close released bugs|');
   });
@@ -189,7 +193,7 @@ describe('opening a cleanup', () => {
   it('cannot select a ticket with no path to the target, or whose subtask has none', async () => {
     const rule: CleanupRule = { ...RULE, closeSubtasks: true };
     const deps = fake({ rules: [rule], tickets: [ticket('PROJ-20', 'Blocked'), ticket('PROJ-30'), ticket('PROJ-31', 'Blocked', { parent: 'PROJ-30' }), ticket('PROJ-40')] });
-    const s = await open(deps);
+    const s = await openSelected(deps);
     const view = ticketListKind.view(s);
     expect(view.rows.map(r => `${r.key} ${r.selected} ${r.blocked ?? ''}`)).toEqual([
       'PROJ-20 false no path from Blocked to Done',
@@ -208,7 +212,7 @@ describe('opening a cleanup', () => {
       const result = await search(jql, limit, ids);
       return jql.startsWith('parent in') ? { ...result, truncated: true } : result;
     };
-    const s = await open(deps);
+    const s = await openSelected(deps);
     const view = ticketListKind.view(s);
     expect(view.rows[0]).toMatchObject({ key: 'PROJ-10', selected: false, blocked: expect.stringContaining('more open subtasks than the board can read') });
     expect(ticketListKind.plan!(s, { type: 'apply' })).toMatchObject({ ok: false });
@@ -237,7 +241,7 @@ describe('choosing tickets on a cleanup', () => {
 
   it('asks for a resolution when the rule closes tickets and names none', async () => {
     const deps = fake();
-    let s = await open(deps);
+    let s = await openSelected(deps);
     expect(ticketListKind.view(s).cleanup).toMatchObject({ needsResolution: true, resolutions: ['Fixed', "Won't Fix"], resolution: null });
     expect(ticketListKind.plan!(s, { type: 'apply' })).toMatchObject({ ok: false, reason: expect.stringContaining('Choose a resolution') });
     expect(ticketListKind.reduce(s, { type: 'resolution', resolution: 'Duplicate' })).toMatchObject({ ok: false });
@@ -249,7 +253,7 @@ describe('choosing tickets on a cleanup', () => {
 
   it('names the move and the tickets of the page in view on its Apply button, once the resolution is chosen', async () => {
     const deps = fake();
-    let s = await open(deps);
+    let s = await openSelected(deps);
     const button = () => ticketListKind.view(s).applyButton;
     expect(button()).toEqual({ label: 'Apply', enabled: false });
     s = act(s, { type: 'resolution', resolution: 'Fixed' });
@@ -264,7 +268,7 @@ describe('choosing tickets on a cleanup', () => {
     const rule: CleanupRule = { ...RULE, closeSubtasks: true, subtaskTargetState: 'Verification' };
     const graph: WorkflowGraph = { ...GRAPH, Open: [...GRAPH.Open, { id: '7', name: 'Verify', to: 'Verification' }] };
     const deps = fake({ rules: [rule], graph, tickets: [ticket('PROJ-10'), ticket('PROJ-11', 'Open', { parent: 'PROJ-10' })] });
-    const s = act(await open(deps), { type: 'resolution', resolution: 'Fixed' });
+    const s = act(await openSelected(deps), { type: 'resolution', resolution: 'Fixed' });
     await apply(s, deps);
     expect(deps.moved).toEqual(['PROJ-11→Verification', 'PROJ-10→Done (Fixed)']);
   });
@@ -280,7 +284,7 @@ describe('choosing tickets on a cleanup', () => {
 
   it('can move without a resolution when none is chosen on purpose', async () => {
     const deps = fake();
-    const s = act(await open(deps), { type: 'resolution', resolution: '' });
+    const s = act(await openSelected(deps), { type: 'resolution', resolution: '' });
     await apply(s, deps);
     expect(deps.moved).toEqual(['PROJ-1→Done', 'PROJ-2→Done']);
   });
@@ -289,7 +293,7 @@ describe('choosing tickets on a cleanup', () => {
 describe('applying a cleanup', () => {
   it('moves the subtasks before their parent, with the native confirmation', async () => {
     const deps = fake({ rules: [{ ...RULE, closeSubtasks: true, resolution: 'Fixed' }], tickets: [ticket('PROJ-10'), ticket('PROJ-11', 'Open', { parent: 'PROJ-10' })] });
-    const { plan, applied } = await apply(await open(deps), deps);
+    const { plan, applied } = await apply(await openSelected(deps), deps);
     expect(plan).toMatchObject({ title: 'Move 1 ticket(s) to Done, with 1 subtask(s) first', risky: false });
     expect(plan.lines.map(l => l.target)).toEqual(['PROJ-11', 'PROJ-10']);
     expect(deps.moved).toEqual(['PROJ-11→Done (Fixed)', 'PROJ-10→Done (Fixed)']);
@@ -302,7 +306,7 @@ describe('applying a cleanup', () => {
       tickets: [ticket('PROJ-10'), ticket('PROJ-11', 'Open', { parent: 'PROJ-10' }), ticket('PROJ-12', 'Open', { parent: 'PROJ-10' })],
       failMove: 'PROJ-12',
     });
-    const { applied } = await apply(await open(deps), deps);
+    const { applied } = await apply(await openSelected(deps), deps);
     expect(deps.moved).toEqual(['PROJ-11→Done (Fixed)']);
     expect(applied.results).toEqual([
       { target: 'PROJ-11', outcome: 'done' },
@@ -319,14 +323,14 @@ describe('applying a cleanup', () => {
       if (key === 'PROJ-11') deps.jira.get('PROJ-10')!.updated = 'bumped-by-subtask';
       return result;
     };
-    const { applied } = await apply(await open(deps), deps);
+    const { applied } = await apply(await openSelected(deps), deps);
     expect(deps.moved).toEqual(['PROJ-11→Done (Fixed)', 'PROJ-10→Done (Fixed)']);
     expect(applied.results.map(r => `${r.target} ${r.outcome}`)).toEqual(['PROJ-11 done', 'PROJ-10 done']);
   });
 
   it('leaves a parent and its subtasks alone when the parent changed before the Apply', async () => {
     const deps = fake({ rules: [{ ...RULE, closeSubtasks: true, resolution: 'Fixed' }], tickets: [ticket('PROJ-10'), ticket('PROJ-11', 'Open', { parent: 'PROJ-10' })] });
-    const s = await open(deps);
+    const s = await openSelected(deps);
     deps.jira.get('PROJ-10')!.updated = 't9';
     const { applied } = await apply(s, deps);
     expect(deps.moved).toEqual([]);
@@ -341,7 +345,7 @@ describe('applying a cleanup', () => {
       rules: [{ ...RULE, closeSubtasks: true, resolution: 'Fixed' }],
       tickets: [ticket('PROJ-10'), ticket('PROJ-11', 'Open', { parent: 'PROJ-10' }), ticket('PROJ-20')],
     });
-    const s = await open(deps);
+    const s = await openSelected(deps);
     Object.assign(deps.jira.get('PROJ-11')!, { status: 'In Progress', updated: 't9' });
     const { applied } = await apply(s, deps);
     expect(deps.moved).toEqual(['PROJ-20→Done (Fixed)']);
@@ -356,7 +360,7 @@ describe('applying a cleanup', () => {
 
   it('refuses a parent that changed in Jira since the board read it, and moves the others', async () => {
     const deps = fake({ rules: [{ ...RULE, resolution: 'Fixed' }] });
-    const s = await open(deps);
+    const s = await openSelected(deps);
     Object.assign(deps.jira.get('PROJ-1')!, { updated: 't9' });
     const { applied } = await apply(s, deps);
     expect(deps.moved).toEqual(['PROJ-2→Done (Fixed)']);
@@ -369,15 +373,16 @@ describe('applying a cleanup', () => {
   it('applies only the selected tickets of the page in view', async () => {
     const tickets = Array.from({ length: 120 }, (_, i) => ticket(`PROJ-${i + 1}`));
     const deps = fake({ rules: [{ ...RULE, resolution: 'Fixed' }], tickets });
-    let s = await open(deps);
-    s = act(s, { type: 'page', page: 1 });
+    let s = act(await open(deps), { type: 'page', page: 1 });
+    expect(ticketListKind.view(s).selectedCount).toBe(0);
+    s = act(s, { type: 'select-all' });
     const { plan } = await apply(s, deps);
     expect(plan.lines).toHaveLength(50);
     expect(deps.moved[0]).toBe('PROJ-51→Done (Fixed)');
     expect(deps.moved.at(-1)).toBe('PROJ-100→Done (Fixed)');
   });
 
-  it('brings the next tickets onto the page in view after an Apply, still selected', async () => {
+  it('brings the next tickets onto the page in view after an Apply, with none selected', async () => {
     const tickets = Array.from({ length: 120 }, (_, i) => ticket(`PROJ-${i + 1}`));
     const deps = fake({ rules: [{ ...RULE, resolution: 'Fixed' }], tickets });
     const search = deps.search;
@@ -386,11 +391,12 @@ describe('applying a cleanup', () => {
       const result = await search(jql, limit, ids);
       return { ...result, rows: result.rows.filter(r => r.status !== 'Done') };
     };
-    const first = await apply(await open(deps), deps);
+    const first = await apply(await openSelected(deps), deps);
     const view = ticketListKind.view(first.session);
-    expect(view).toMatchObject({ page: 0, totalRows: 70, selectedCount: 70 });
-    expect(view.rows[0]).toMatchObject({ key: 'PROJ-51', selected: true });
-    const second = await apply(first.session, deps);
+    expect(view).toMatchObject({ page: 0, totalRows: 70, selectedCount: 0, applyButton: { enabled: false } });
+    expect(view.rows[0]).toMatchObject({ key: 'PROJ-51', selected: false });
+    expect(ticketListKind.plan!(first.session, { type: 'apply' })).toMatchObject({ ok: false, reason: 'Select at least one ticket on this page.' });
+    const second = await apply(act(first.session, { type: 'select-all' }), deps);
     expect(second.plan.lines[0].target).toBe('PROJ-51');
     expect(deps.moved).toHaveLength(100);
   });
@@ -399,8 +405,17 @@ describe('applying a cleanup', () => {
     const tickets = Array.from({ length: 60 }, (_, i) => ticket(`PROJ-${i + 1}`));
     const deps = fake({ tickets });
     const s = await open(deps, { jql: 'project = PROJ AND fixVersion = "3.2"', change: { type: 'transition', status: 'Closed' } });
-    expect(ticketListKind.view(s).pageOnly).toBe(true);
-    const { plan } = await apply(s, deps);
+    expect(ticketListKind.view(s).selectedCount).toBe(0);
+    const { plan } = await apply(act(s, { type: 'select-all' }), deps);
     expect(plan.lines).toHaveLength(50);
+  });
+
+  it('selects the page in view only, on a cleanup of 134 tickets', async () => {
+    const tickets = Array.from({ length: 134 }, (_, i) => ticket(`PROJ-${i + 1}`));
+    const deps = fake({ rules: [{ ...RULE, resolution: 'Fixed' }], tickets });
+    let s = await open(deps);
+    expect(ticketListKind.view(s)).toMatchObject({ totalRows: 134, selectedCount: 0, applyButton: { label: 'Apply', enabled: false } });
+    s = act(s, { type: 'select-all' });
+    expect(ticketListKind.view(s)).toMatchObject({ totalRows: 134, selectedCount: 50, applyButton: { label: 'Move 50 tickets to Done', enabled: true } });
   });
 });

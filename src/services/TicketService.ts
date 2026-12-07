@@ -65,7 +65,7 @@ const OVERVIEW_PAGE_SIZE = 100;
 const OVERVIEW_DESCRIPTION_CONCURRENCY = 8;
 const PROJECT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
 const CALENDAR_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}/;
-const ISSUE_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+export const ISSUE_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 const OVERVIEW_KEY_CHUNK = 50;
 
 function toOverviewTicket(issue: JiraIssue, fallbackSource: OverviewTicket['source'], columns: readonly ResolvedColumn[] = []): OverviewTicket {
@@ -774,8 +774,9 @@ export class TicketService {
     }
   }
 
-  async searchTicketsRaw(jql: string, maxResults = 50, extraFields: string[] = [], startAt?: number, pageToken?: string): Promise<JiraSearchResult> {
-    // The token argument is added only when there is one, so every existing call keeps its exact shape.
+  async searchTicketsRaw(jql: string, maxResults = 50, extraFields: string[] = [], startAt?: number, pageToken?: string, onlyFields?: string[]): Promise<JiraSearchResult> {
+    // The token and field arguments are added only when there is one, so every existing call keeps its exact shape.
+    if (onlyFields !== undefined) return this.client.searchJql(jql, maxResults, startAt, extraFields, pageToken, onlyFields);
     return pageToken === undefined
       ? this.client.searchJql(jql, maxResults, startAt, extraFields)
       : this.client.searchJql(jql, maxResults, startAt, extraFields, pageToken);

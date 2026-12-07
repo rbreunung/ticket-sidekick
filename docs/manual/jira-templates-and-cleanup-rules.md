@@ -189,6 +189,8 @@ The last example (`"released"` in double quotes) targets a Jira version literall
 
 The base query always includes `AND resolution is EMPTY` — tickets that were previously resolved (even if since reopened) are automatically excluded. The board lists the tickets 50 to a page and applies the selected tickets of the page in view; see [Boards → Cleanup](boards.md#cleanup).
 
+How fast a cleanup loads depends mostly on Jira running the rule's query, so keep a rule's own `jql` narrow: a query that matches few tickets is read in one page. The board shows how far a long reading has come.
+
 To close tickets without a rule, ask Copilot ("close the PROJ bugs in fix version 3.2"): it opens the ticket list with the move proposed, and you apply it a page at a time.
 
 ### Creating a ticket from a template
