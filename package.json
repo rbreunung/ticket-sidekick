@@ -1453,9 +1453,9 @@
   "dependencies": {
     "exceljs": "^4.4.0",
     "fast-xml-parser": "^5.12.1",
-    "highlight.js": "11.12.0",
-    "markdown-it": "15.0.3",
-    "minimatch": "^11.0.9",
+    "highlight.js": "11.13.0",
+    "markdown-it": "15.1.1",
+    "minimatch": "^11.0.19",
     "postal-mime": "^4.2.1",
     "zod": "^4.6.7"
   },
