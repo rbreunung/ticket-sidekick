@@ -396,8 +396,8 @@ export function startBoard({ root, render, loading }) {
       state ? h('p', { class: 'muted', role: 'status' },
         applying ? `Applying: ${applying.done} of ${applying.total} done…`
           : pass ? `Running ${pass.label}: ${pass.done} of ${pass.total} done…`
-          : state.status === 'building' ? 'Reading…'
-            : state.status === 'checking' ? `As of ${formatTime(state.asOf)}. Checking for changes…`
+          : state.status === 'building' ? `Reading…${state.readNote ? ` ${state.readNote}` : ''}`
+            : state.status === 'checking' ? `As of ${formatTime(state.asOf)}. Checking for changes…${state.readNote ? ` ${state.readNote}` : ''}`
               : state.asOf ? `As of ${formatTime(state.asOf)}${state.restored ? ' (restored session)' : ''}.` : '') : null,
       applying ? h('progress', { id: 'apply-progress', max: applying.total, value: applying.done, 'aria-label': 'Apply progress' }) : null,
       pass ? h('progress', { id: 'run-progress', max: pass.total, value: pass.done, 'aria-label': 'Run progress' }) : null,

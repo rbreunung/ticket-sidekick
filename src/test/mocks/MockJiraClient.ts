@@ -73,7 +73,7 @@ export class MockJiraClient implements IJiraClient {
     return loadFixture<{ issueLinkTypes: JiraIssueLinkType[] }>('issue-link-types.json').issueLinkTypes;
   }
 
-  async searchJql(_jql: string, _maxResults?: number, _startAt?: number, _extraFields?: string[], _pageToken?: string): Promise<JiraSearchResult> {
+  async searchJql(_jql: string, _maxResults?: number, _startAt?: number, _extraFields?: string[], _pageToken?: string, _onlyFields?: string[]): Promise<JiraSearchResult> {
     return loadFixture<JiraSearchResult>('search-results.json');
   }
 

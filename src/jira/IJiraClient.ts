@@ -182,7 +182,11 @@ export interface IJiraClient {
   createIssueLink(inwardKey: string, outwardKey: string, typeName: string): Promise<void>;
   /** The link types this instance offers (e.g. Blocks, Duplicate, Relates). */
   getIssueLinkTypes(): Promise<JiraIssueLinkType[]>;
-  searchJql(jql: string, maxResults?: number, startAt?: number, extraFields?: string[], pageToken?: string): Promise<JiraSearchResult>;
+  /**
+   * `onlyFields`, when given, replaces the usual set of fields: Jira is asked for those and `extraFields` and nothing else,
+   * for a caller that shows few fields and wants a smaller answer.
+   */
+  searchJql(jql: string, maxResults?: number, startAt?: number, extraFields?: string[], pageToken?: string, onlyFields?: string[]): Promise<JiraSearchResult>;
   findUser(query: string): Promise<JiraUser[]>;
   getCurrentUser(): Promise<JiraUser>;
   getTransitions(issueKey: string): Promise<JiraTransition[]>;
