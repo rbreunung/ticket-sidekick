@@ -1452,11 +1452,11 @@
   },
   "dependencies": {
     "exceljs": "^4.4.0",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "highlight.js": "11.13.0",
-    "markdown-it": "15.1.1",
-    "minimatch": "^11.0.19",
-    "postal-mime": "^4.2.1",
+    "markdown-it": "15.2.1",
+    "minimatch": "^11.0.27",
+    "postal-mime": "^4.3.0",
     "zod": "^4.6.7"
   },
   "overrides": {
